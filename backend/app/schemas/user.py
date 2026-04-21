@@ -1,11 +1,27 @@
 import re
-from pydantic import BaseModel, EmailStr, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 from typing import Optional
+
+
+class RefreshRequest(BaseModel):
+    refresh_token: str = Field(min_length=10, max_length=2048)
+
+
+class UserResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    email: str
+    full_name: str
+    is_caregiver: bool
+    phone_number: Optional[str] = None
 
 
 class Token(BaseModel):
     access_token: str
-    token_type: str
+    refresh_token: str
+    token_type: str = "bearer"
+    user: UserResponse
 
 
 class TokenData(BaseModel):
@@ -46,12 +62,16 @@ class UserCreate(UserBase):
 
 
 class UserInDBBase(UserBase):
+    model_config = ConfigDict(from_attributes=True)
+
     id: str
     is_active: bool
-
-    class Config:
-        from_attributes = True
 
 
 class User(UserInDBBase):
     pass
+
+
+class CaregiverInfo(BaseModel):
+    full_name: str
+    phone_number: Optional[str] = None

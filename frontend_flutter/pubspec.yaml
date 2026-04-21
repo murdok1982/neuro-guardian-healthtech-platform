@@ -18,10 +18,58 @@ dependencies:
   # Almacenamiento seguro de tokens JWT (Keychain en iOS, Keystore en Android)
   flutter_secure_storage: ^9.2.2
 
+  # State management
+  flutter_riverpod: ^2.6.1
+  riverpod_annotation: ^2.3.5
+
+  # HTTP client avanzado con interceptores
+  dio: ^5.7.0
+
+  # Navegación declarativa
+  go_router: ^14.6.2
+
+  # Tipografía Google Fonts
+  google_fonts: ^6.2.1
+
+  # GPS — localización del paciente
+  geolocator: ^13.0.1
+
+  # WebSocket nativo para streaming de ubicación al backend
+  web_socket_channel: ^3.0.1
+
+  # Manejo de permisos en Android/iOS
+  permission_handler: ^11.3.1
+
+  # Push notifications vía Firebase Cloud Messaging
+  # NOTA: requiere google-services.json (Android) y GoogleService-Info.plist (iOS)
+  firebase_core: ^3.6.0
+  firebase_messaging: ^15.1.3
+
+  # Text-to-speech — confirmación de medicación por voz para adultos mayores
+  flutter_tts: ^4.2.0
+
+  # Conectividad de red — fallback SOS sin internet
+  connectivity_plus: ^6.0.3
+
+  # Apertura de URLs nativas (tel:, maps:, etc.) — llamada al cuidador
+  url_launcher: ^6.3.0
+
+  # Cámara — Memoria Asistida (stub Sprint 4, reconocimiento facial Sprint 5)
+  camera: ^0.11.0
+
+  # Preferencias de usuario no sensibles (onboarding complete, flags locales)
+  # NUNCA almacenar aquí datos PHI
+  shared_preferences: ^2.3.2
+
+  # Protección de pantallas PHI — FLAG_SECURE en Android (bloquea capturas)
+  flutter_windowmanager: ^0.2.0
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
+  build_runner: ^2.4.13
+  riverpod_generator: ^2.4.3
 
 flutter:
   uses-material-design: true
