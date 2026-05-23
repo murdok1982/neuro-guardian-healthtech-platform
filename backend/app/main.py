@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import hispan_shield_guardian
 import math
 import os
 import uuid as uuid_lib
