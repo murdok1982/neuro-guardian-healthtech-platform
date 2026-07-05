@@ -1,0 +1,2 @@
+{"attributes":{"title":"NeuroGuardian Logs","hits":0,"description":"Dashboard de logs de NeuroGuardian API","panelsJSON":"[]","optionsJSON":"{\"hidePanelTitles\":false,\"useMargins\":true}","version":1,"timeRestore":false,"timeTo":"now","timeFrom":"now-24h"},"id":"neuroguardian-logs","type":"dashboard","updated_at":"2024-01-01T00:00:00.000Z","version":"1"}
+{"attributes":{"title":"NeuroGuardian API Index Pattern","timeFieldName":"@timestamp","fields":"[]"},"id":"neuroguardian-logs-*","type":"index-pattern","updated_at":"2024-01-01T00:00:00.000Z","version":"1"}

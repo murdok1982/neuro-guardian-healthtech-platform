@@ -1,23 +1,32 @@
-from pydantic import BaseModel
-from typing import Optional
+import re
+from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+from typing import Optional, Self
 
 class MedicationBase(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     name: str
     dosage: str
     schedule_time: str
-    visual_description: Optional[str] = None
+    medication_appearance: Optional[str] = None
 
-class MedicationCreate(MedicationBase):
-    patient_id: str
+    @field_validator("name")
+    @classmethod
+    def name_not_empty(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("El nombre no puede estar vacío")
+        return v
+
+    @model_validator(mode="after")
+    def validate_schedule_time(self) -> Self:
+        if self.schedule_time and not re.match(r"^(?:[01]\d|2[0-3]):[0-5]\d$", self.schedule_time):
+            raise ValueError("schedule_time debe tener formato HH:MM (24h)")
+        return self
 
 class MedicationResponse(MedicationBase):
     id: str
     is_active: bool
 
-    class Config:
-        from_attributes = True
-
-class MedicationConfirm(BaseModel):
-    medication_id: str
-    # In real world we would send an image for pill recognition
-    photo_base64: Optional[str] = None 
+class MedicationCreate(MedicationBase):
+    patient_id: str

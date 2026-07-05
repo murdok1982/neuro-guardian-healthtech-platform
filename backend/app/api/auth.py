@@ -1,7 +1,11 @@
 import logging
+import uuid
+from datetime import datetime, timezone
+
+import jwt
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordRequestForm
-from jose import JWTError, jwt
+from jwt import PyJWTError
 from pydantic import BaseModel, EmailStr
 from sqlalchemy.orm import Session
 
@@ -14,7 +18,7 @@ from app.core.security import (
     get_password_hash,
     verify_password,
 )
-from app.models import User as DBUser
+from app.models import RevokedRefreshToken, User as DBUser
 from app.schemas.user import RefreshRequest, Token, UserCreate, UserResponse
 
 logger = logging.getLogger(__name__)
@@ -46,7 +50,6 @@ class LoginRequest(BaseModel):
 
 def _authenticate_user(email: str, password: str, db: Session) -> DBUser:
     user = db.query(DBUser).filter(DBUser.email == email).first()
-    # Respuesta genérica — evita confirmar si el email existe
     if not user or not verify_password(password, user.hashed_password):
         raise _INVALID_CREDENTIALS_ERROR
     if not user.is_active:
@@ -105,20 +108,58 @@ def login_json(request: Request, body: LoginRequest, db: Session = Depends(get_d
 
 @router.post("/refresh", response_model=Token)
 @limiter.limit("5/minute")
-def refresh_tokens(request: Request, body: RefreshRequest, db: Session = Depends(get_db)):
+def refresh_tokens(
+    request: Request,
+    body: RefreshRequest,
+    db: Session = Depends(get_db),
+):
     try:
         payload = jwt.decode(
-            body.refresh_token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM]
+            body.refresh_token,
+            settings.SECRET_KEY,
+            algorithms=[settings.ALGORITHM],
         )
         token_type: str = payload.get("type")
         email: str = payload.get("sub")
-        if token_type != "refresh" or email is None:
+        jti: str = payload.get("jti", "")
+        if token_type != "refresh" or email is None or not jti:
             raise _INVALID_REFRESH_ERROR
-    except JWTError:
+    except PyJWTError:
         raise _INVALID_REFRESH_ERROR
 
     user = db.query(DBUser).filter(DBUser.email == email).first()
     if user is None or not user.is_active:
         raise _INVALID_REFRESH_ERROR
+
+    user_id = str(user.id)
+
+    already_revoked = db.query(RevokedRefreshToken).filter(
+        RevokedRefreshToken.user_id == user_id
+    ).first()
+    if already_revoked:
+        raise _INVALID_REFRESH_ERROR
+
+    existing = db.query(RevokedRefreshToken).filter(
+        RevokedRefreshToken.jti == jti
+    ).first()
+    if existing:
+        revoked = RevokedRefreshToken(
+            id=str(uuid.uuid4()),
+            jti=f"revoke_all_{user_id}",
+            user_id=user_id,
+            revoked_at=datetime.now(timezone.utc),
+        )
+        db.add(revoked)
+        db.commit()
+        raise _INVALID_REFRESH_ERROR
+
+    used = RevokedRefreshToken(
+        id=str(uuid.uuid4()),
+        jti=jti,
+        user_id=user_id,
+        revoked_at=datetime.now(timezone.utc),
+    )
+    db.add(used)
+    db.commit()
 
     return _build_token_response(user)

@@ -1,215 +1,176 @@
-import asyncio
 import json
 import logging
-import hispan_shield_guardian
-import math
-import os
-import uuid as uuid_lib
+import re
+import uuid
 from contextlib import asynccontextmanager
+from typing import Any, Dict
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
-from jose import JWTError, jwt
 
-from app.api import router as api_router
+from app.api.v1_router import router as api_v1_router
+from app.api.v2.router import router as api_v2_router
+from app.api.ws import websocket_location
 from app.core.config import settings
-from app.core.database import engine, Base, SessionLocal
+from app.core.database import engine, Base
 from app.core.limiter import limiter
-from app.core.push_notifications import notify_geofence_alert
-from app.core.redis_client import set_patient_location
-from app.models import Patient
+from app.core.metrics import setup_metrics
+from app.core.problem_details import ProblemDetail, problem_detail_response, as_problem_detail
+from app.core.tracing import setup_tracing
 
-# ---------------------------------------------------------------------------
-# Logging estructurado
-# ---------------------------------------------------------------------------
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
+_UUID_PATTERN = re.compile(
+    r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}',
+    re.IGNORECASE,
 )
+
+
+class JsonFormatter(logging.Formatter):
+    def format(self, record: logging.LogRecord) -> str:
+        payload: Dict[str, Any] = {
+            "timestamp": self.formatTime(record, self.datefmt),
+            "level": record.levelname,
+            "logger": record.name,
+            "message": record.getMessage(),
+        }
+        for key in (
+            "event", "method", "path", "status_code", "environment",
+            "correlation_id", "duration_ms", "user_id",
+        ):
+            if hasattr(record, key):
+                payload[key] = getattr(record, key)
+        return json.dumps(payload, default=str)
+
+
+logging.basicConfig(level=getattr(logging, settings.LOG_LEVEL.upper(), logging.INFO))
+for handler in logging.getLogger().handlers:
+    handler.setFormatter(JsonFormatter())
 logger = logging.getLogger("neuroguardian")
 
 
-# ---------------------------------------------------------------------------
-# Lifespan: crear tablas al arrancar (dev). En prod usar Alembic migrations.
-# ---------------------------------------------------------------------------
+def _log_audit_event(request: Request, status_code: int, **extra: Any) -> None:
+    if request.url.path.startswith("/api/v1/auth"):
+        return
+    sanitized_path = _UUID_PATTERN.sub(":id", request.url.path)
+    logger.info(
+        "audit",
+        extra={
+            "event": "phi_access",
+            "method": request.method,
+            "path": sanitized_path,
+            "status_code": status_code,
+            "environment": settings.ENVIRONMENT,
+            "correlation_id": getattr(request.state, "correlation_id", None),
+            **extra,
+        },
+    )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("Iniciando NeuroGuardian AI API...")
-    if os.getenv("ENVIRONMENT", "development") != "production":
+    if settings.ENVIRONMENT != "production":
         Base.metadata.create_all(bind=engine)
     yield
     logger.info("Cerrando NeuroGuardian AI API.")
 
 
-# ---------------------------------------------------------------------------
-# App
-# ---------------------------------------------------------------------------
+show_docs = settings.ENVIRONMENT != "production"
+
 app = FastAPI(
     title="NeuroGuardian AI API",
-    description="Backend API para la plataforma NeuroGuardian HealthTech",
-    version="1.0.0",
-    docs_url="/docs",
-    redoc_url="/redoc",
+    description="Backend API para la plataforma NeuroGuardian HealthTech.\n\n"
+    "## Autenticación\n"
+    "- **JWT Bearer Token**: acceso estándar con tokens de corta duración\n"
+    "- **API Key**: para integraciones máquina-a-máquina (header `X-API-Key`)\n\n"
+    "## Versiones\n"
+    "- `/api/v1/` — Versión estable actual\n"
+    "- `/api/v2/` — Nuevos endpoints con mejoras\n\n"
+    "## Formato de Errores (RFC 7807)\n"
+    "Todos los errores siguen el formato Problem Details con `type`, `title`, `status`, `detail`, `trace_id`.",
+    version=settings.API_VERSION,
+    docs_url="/docs" if show_docs else None,
+    redoc_url="/redoc" if show_docs else None,
     lifespan=lifespan,
 )
 
-# Rate limiting — limiter importado desde app.core.limiter (módulo compartido)
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
-# CORS — cabeceras explícitas, no wildcard
+
+@app.exception_handler(ProblemDetail)
+async def problem_detail_handler(request: Request, exc: ProblemDetail):
+    return problem_detail_response(exc)
+
+
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception):
+    problem = as_problem_detail(exc)
+    return problem_detail_response(problem)
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.ALLOWED_ORIGINS,
     allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type", "Accept"],
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
+    allow_headers=["Authorization", "Content-Type", "Accept", "X-API-Key", "X-Correlation-ID"],
 )
 
 
 @app.middleware("http")
-async def security_headers(request, call_next):
+async def correlation_id_middleware(request: Request, call_next):
+    correlation_id = request.headers.get(
+        settings.CORRELATION_ID_HEADER, str(uuid.uuid4())
+    )
+    request.state.correlation_id = correlation_id
+    response = await call_next(request)
+    response.headers[settings.CORRELATION_ID_HEADER] = correlation_id
+    return response
+
+
+@app.middleware("http")
+async def api_version_header(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-API-Version"] = settings.API_VERSION
+    return response
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data:; font-src 'self'; connect-src 'self'"
+    )
+    _log_audit_event(request, response.status_code)
     return response
 
 
-app.include_router(api_router, prefix=settings.API_V1_STR)
+app.include_router(api_v1_router, prefix=settings.API_V1_STR)
+app.include_router(api_v2_router, prefix=settings.API_V2_STR)
+
+app.add_api_websocket_route("/ws/patient/{patient_id}/location", websocket_location)
+
+setup_metrics(app)
+setup_tracing(app, engine=engine)
 
 
-# ---------------------------------------------------------------------------
-# Endpoints base
-# ---------------------------------------------------------------------------
 @app.get("/", tags=["Root"])
 def read_root():
-    return {"message": "NeuroGuardian AI API activa", "version": "1.0.0"}
+    return {
+        "message": "NeuroGuardian AI API activa",
+        "version": settings.API_VERSION,
+        "docs": "/docs",
+    }
 
 
 @app.get("/health", tags=["Root"])
 def health_check():
-    """Health check para Docker/K8s."""
-    return {"status": "healthy", "service": settings.PROJECT_NAME}
-
-
-# ---------------------------------------------------------------------------
-# Haversine — distancia en metros entre dos coordenadas GPS
-# ---------------------------------------------------------------------------
-def _haversine_meters(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
-    """Calcula la distancia en metros entre dos puntos usando la fórmula de Haversine."""
-    R = 6_371_000  # radio de la Tierra en metros
-    phi1, phi2 = math.radians(lat1), math.radians(lat2)
-    dphi = math.radians(lat2 - lat1)
-    dlambda = math.radians(lng2 - lng1)
-    a = math.sin(dphi / 2) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(dlambda / 2) ** 2
-    return R * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
-
-
-# ---------------------------------------------------------------------------
-# WebSocket — ubicación en tiempo real
-# Autenticación via primer frame (JSON con {"token": "<JWT>"}),
-# no como query param, para evitar exponer el token en logs del servidor.
-# ---------------------------------------------------------------------------
-@app.websocket("/ws/patient/{patient_id}/location")
-async def websocket_location(websocket: WebSocket, patient_id: str):
-    # 1. Aceptar conexión antes de cualquier validación (protocolo WS lo requiere)
-    await websocket.accept()
-
-    # 2. Validar formato UUID del patient_id
-    try:
-        uuid_lib.UUID(patient_id)
-    except ValueError:
-        await websocket.close(code=4004)
-        return
-
-    # 3. Esperar frame de autenticación con timeout de 5 segundos
-    try:
-        auth_raw = await asyncio.wait_for(websocket.receive_text(), timeout=5.0)
-        auth_data = json.loads(auth_raw)
-        token = auth_data.get("token", "")
-    except asyncio.TimeoutError:
-        await websocket.close(code=4001)
-        return
-    except json.JSONDecodeError:
-        await websocket.close(code=4001)
-        return
-
-    # 4. Validar firma JWT
-    try:
-        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
-        user_email: str = payload.get("sub")
-        user_id: str = payload.get("id")
-        if not user_email or not user_id:
-            await websocket.close(code=4001)
-            return
-    except JWTError:
-        await websocket.close(code=4001)
-        return
-
-    # 5. Verificar ownership: el user_id del JWT debe ser el caregiver_id del paciente
-    db = SessionLocal()
-    caregiver_device_token: str | None = None
-    try:
-        patient = db.query(Patient).filter(Patient.id == patient_id).first()
-        if patient is None:
-            await websocket.close(code=4004)
-            return
-        if str(patient.caregiver_id) != str(user_id):
-            await websocket.close(code=4003)
-            return
-        home_lat: float | None = patient.home_lat
-        home_lng: float | None = patient.home_lng
-        safe_radius: int = patient.safe_radius_meters or 500
-        # device_token del cuidador para notificaciones FCM (puede ser None si no registrado)
-        caregiver_device_token = getattr(patient.caregiver, "device_token", None)
-    finally:
-        db.close()
-
-    # 6. Autenticación OK — notificar al cliente
-    await websocket.send_text(json.dumps({"status": "auth_ok"}))
-    logger.info("WebSocket autenticado: paciente=%s", patient_id)
-
-    # 7. Loop principal de recepción de ubicaciones
-    try:
-        while True:
-            raw = await websocket.receive_text()
-
-            try:
-                data = json.loads(raw)
-                lat: float = float(data["lat"])
-                lng: float = float(data["lng"])
-            except (json.JSONDecodeError, KeyError, ValueError):
-                await websocket.send_text('{"status":"error","detail":"payload invalido"}')
-                continue
-
-            # Guardar en Redis con TTL 300s — coordenadas nunca se loguean
-            await set_patient_location(patient_id, lat, lng)
-
-            # Verificar geocerca
-            geo_status = "DENTRO"
-            if home_lat is not None and home_lng is not None:
-                distance = _haversine_meters(home_lat, home_lng, lat, lng)
-                if distance > safe_radius:
-                    geo_status = "FUERA"
-                    logger.warning(
-                        "ALERTA geocerca: paciente=%s estado=%s distancia=%.0fm radio=%dm",
-                        patient_id, geo_status, distance, safe_radius,
-                    )
-                    if caregiver_device_token:
-                        asyncio.create_task(
-                            notify_geofence_alert(caregiver_device_token, patient_id)
-                        )
-                else:
-                    logger.info("Geocerca OK: paciente=%s estado=%s", patient_id, geo_status)
-
-            await websocket.send_text(
-                json.dumps({"status": "ok", "patient_id": patient_id, "geo": geo_status})
-            )
-    except WebSocketDisconnect:
-        logger.info("WebSocket desconectado: paciente=%s", patient_id)
-    except Exception as exc:
-        logger.error("Error WebSocket paciente=%s tipo=%s", patient_id, type(exc).__name__)
+    return {"status": "healthy", "service": settings.PROJECT_NAME, "version": settings.API_VERSION}

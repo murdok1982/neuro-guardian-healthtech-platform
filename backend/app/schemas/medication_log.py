@@ -1,10 +1,9 @@
 from datetime import datetime
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 
 class MedicationLogResponse(BaseModel):
-    ok: bool
-    logged_at: datetime
+    model_config = ConfigDict(from_attributes=True)
 
-    class Config:
-        from_attributes = True
+    ok: bool = True
+    logged_at: datetime

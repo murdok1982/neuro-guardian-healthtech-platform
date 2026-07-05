@@ -1,6 +1,6 @@
 import re
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
-from typing import Optional
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
+from typing import Optional, Self
 
 
 class RefreshRequest(BaseModel):
@@ -18,6 +18,8 @@ class UserResponse(BaseModel):
 
 
 class Token(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     access_token: str
     refresh_token: str
     token_type: str = "bearer"
@@ -25,7 +27,9 @@ class Token(BaseModel):
 
 
 class TokenData(BaseModel):
+    id: str
     email: Optional[str] = None
+    type: Optional[str] = None
 
 
 class UserBase(BaseModel):
@@ -60,16 +64,12 @@ class UserCreate(UserBase):
             raise ValueError("El nombre completo no puede superar 100 caracteres")
         return v
 
-
-class UserInDBBase(UserBase):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: str
-    is_active: bool
-
-
-class User(UserInDBBase):
-    pass
+    @model_validator(mode="after")
+    def check_email_not_password(self) -> Self:
+        if self.password and self.email:
+            if self.password.lower().startswith(self.email.split("@")[0].lower()):
+                raise ValueError("La contraseña no debe contener el email")
+        return self
 
 
 class CaregiverInfo(BaseModel):

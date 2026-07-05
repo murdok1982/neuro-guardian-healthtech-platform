@@ -1,0 +1,83 @@
+groups:
+  - name: neuroguardian-api
+    interval: 30s
+    rules:
+      - alert: HighLatency
+        expr: |
+          histogram_quantile(0.95, rate(neuroguardian_http_request_duration_seconds_bucket[5m])) > 0.5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "API latency p95 > 500ms por más de 5 minutos"
+          description: "La latencia p95 es {{ $value }}s — umbral: 0.5s"
+
+      - alert: HighErrorRate
+        expr: |
+          rate(neuroguardian_http_requests_total{status_group="5xx"}[5m]) / rate(neuroguardian_http_requests_total[5m]) * 100 > 1
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Error rate > 1% por más de 5 minutos"
+          description: "Error rate actual: {{ $value }}% — umbral: 1%"
+
+      - alert: HighCPU
+        expr: |
+          rate(process_cpu_seconds_total[5m]) * 100 > 80
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "CPU > 80% por más de 5 minutos"
+          description: "CPU actual: {{ $value }}% — umbral: 80%"
+
+      - alert: HighMemory
+        expr: |
+          process_resident_memory_bytes / 1024 / 1024 > 400
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Memoria > 400MB por más de 5 minutos"
+          description: "Memoria actual: {{ $value }}MB — umbral: 400MB"
+
+      - alert: ServiceDown
+        expr: |
+          up{job="neuroguardian-api"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Servicio NeuroGuardian API caído por más de 1 minuto"
+          description: "El endpoint /health no responde"
+
+      - alert: HighDBConnections
+        expr: |
+          neuroguardian_db_active_connections > 50
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Conexiones DB altas"
+          description: "Conexiones activas: {{ $value }} — umbral: 50"
+
+      - alert: LowCacheHitRatio
+        expr: |
+          neuroguardian_cache_hit_ratio < 0.5
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Cache hit ratio bajo"
+          description: "Cache hit ratio: {{ $value | humanizePercentage }} — umbral: 50%"
+
+      - alert: RedisDown
+        expr: |
+          neuroguardian_redis_operations_total == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Redis sin operaciones por más de 2 minutos"
+          description: "Redis podría estar caído o desconectado"

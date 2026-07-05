@@ -1,0 +1,108 @@
+name: CI — Continuous Integration
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+env:
+  PYTHON_VERSION: "3.11"
+  DOCKER_IMAGE: ghcr.io/${{ github.repository }}/api
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+      - run: pip install mypy ruff
+      - run: mypy backend/app --ignore-missing-imports
+        working-directory: backend
+      - run: ruff check app/ --line-length=120
+        working-directory: backend
+
+  test:
+    runs-on: ubuntu-latest
+    needs: lint
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_USER: neuro_user
+          POSTGRES_PASSWORD: test_password
+          POSTGRES_DB: neuroguardian_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready -U neuro_user -d neuroguardian_test
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+      - run: pip install -r requirements.txt
+        working-directory: backend
+      - run: pip install pytest pytest-asyncio httpx
+        working-directory: backend
+      - run: pytest tests/ -v --cov=app --cov-report=term-missing --cov-fail-under=80
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql://neuro_user:test_password@localhost:5432/neuroguardian_test
+          REDIS_URL: redis://localhost:6379/0
+          SECRET_KEY: test_secret_key_12345678901234567890123456789012
+          ENVIRONMENT: test
+
+  build-docker:
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+      - name: Cache Docker layers
+        uses: actions/cache@v4
+        with:
+          path: /tmp/.buildx-cache
+          key: ${{ runner.os }}-buildx-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-buildx-
+      - name: Build Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: backend
+          tags: ${{ env.DOCKER_IMAGE }}:${{ github.sha }}
+          cache-from: type=local,src=/tmp/.buildx-cache
+          cache-to: type=local,dest=/tmp/.buildx-cache-new,mode=max
+      - run: docker compose -f docker-compose.yml config
+        working-directory: backend
+
+  security-scan:
+    runs-on: ubuntu-latest
+    needs: build-docker
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Trivy vulnerability scanner
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: fs
+          scan-ref: backend
+          format: table
+          exit-code: 1
+          severity: CRITICAL,HIGH

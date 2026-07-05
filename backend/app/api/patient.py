@@ -1,29 +1,71 @@
+import asyncio
 from datetime import datetime, UTC
 from typing import List
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_active_user
+from app.api.deps import get_current_active_user, verify_patient_access
 from app.core.database import get_db
+from app.core.limiter import limiter
 from app.core.push_notifications import notify_sos
-from app.models import Patient, User, CaregiverInvitation, InvitationStatus
-from app.schemas.patient import PatientUpdateLocation, PatientResponse
+from app.models import CaregiverInvitation, InvitationStatus, Medication, Patient, User
 from app.schemas.invitation import InvitationResponse
+from app.schemas.patient import PatientResponse, PatientSummaryResponse, PatientUpdateLocation
 
 router = APIRouter()
 
 
-def _assert_can_update_patient(patient: Patient, current_user: User) -> None:
-    """El propio paciente puede actualizar su ubicación; su cuidador asignado también."""
-    is_own = str(patient.user_id) == str(current_user.id)
-    is_caregiver = str(patient.caregiver_id) == str(current_user.id)
-    if not (is_own or is_caregiver):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="No tienes permiso para modificar este paciente"
-        )
+def _is_expired(expires_at: datetime) -> bool:
+    now = datetime.now(UTC)
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.astimezone(UTC)
+    return expires_at < now
+
+
+@router.get("/me/profile", response_model=PatientResponse)
+def get_my_patient_profile(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    if current_user.is_caregiver:
+        raise HTTPException(status_code=403, detail="Este endpoint es exclusivo para pacientes")
+
+    patient = db.query(Patient).filter(Patient.user_id == current_user.id).first()
+    if not patient:
+        raise HTTPException(status_code=404, detail="Perfil de paciente no encontrado")
+    return patient
+
+
+@router.get("/me/summary", response_model=PatientSummaryResponse)
+def get_my_patient_summary(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    if current_user.is_caregiver:
+        raise HTTPException(status_code=403, detail="Este endpoint es exclusivo para pacientes")
+
+    patient = db.query(Patient).filter(Patient.user_id == current_user.id).first()
+    if not patient:
+        raise HTTPException(status_code=404, detail="Perfil de paciente no encontrado")
+
+    medications = (
+        db.query(Medication)
+        .filter(Medication.patient_id == patient.id, Medication.is_active == True)
+        .order_by(Medication.schedule_time.asc())
+        .all()
+    )
+
+    next_medication = next((med for med in medications if med.schedule_time), None)
+    return PatientSummaryResponse(
+        patient_id=patient.id,
+        caregiver_id=patient.caregiver_id,
+        last_known_status=patient.last_known_status or "OK",
+        active_medications_count=len(medications),
+        next_medication_name=next_medication.name if next_medication else None,
+        next_medication_time=next_medication.schedule_time if next_medication else None,
+    )
 
 
 @router.post("/{patient_id}/location", response_model=PatientResponse)
@@ -31,13 +73,13 @@ def update_location(
     patient_id: str,
     location_data: PatientUpdateLocation,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_active_user),
 ):
     patient = db.query(Patient).filter(Patient.id == patient_id).first()
     if not patient:
         raise HTTPException(status_code=404, detail="Paciente no encontrado")
 
-    _assert_can_update_patient(patient, current_user)
+    verify_patient_access(patient, current_user)
 
     patient.last_known_lat = location_data.lat
     patient.last_known_lng = location_data.lng
@@ -49,9 +91,10 @@ def update_location(
 
 
 @router.post("/{patient_id}/sos")
+@limiter.limit("3/minute")
 def trigger_sos(
     patient_id: str,
-    background_tasks: BackgroundTasks,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -59,14 +102,20 @@ def trigger_sos(
     if not patient:
         raise HTTPException(status_code=404, detail="Paciente no encontrado")
 
-    _assert_can_update_patient(patient, current_user)
+    verify_patient_access(patient, current_user)
+
+    if patient.last_known_status == "SOS":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Ya hay una alerta SOS activa para este paciente",
+        )
 
     patient.last_known_status = "SOS"
     db.commit()
 
     caregiver = db.query(User).filter(User.id == patient.caregiver_id).first()
     if caregiver and caregiver.device_token:
-        background_tasks.add_task(notify_sos, caregiver.device_token, patient_id)
+        asyncio.create_task(notify_sos(caregiver.device_token, patient_id))
 
     return {"message": "SOS activado. Se ha notificado al cuidador."}
 
@@ -76,23 +125,18 @@ def get_pending_invitations(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ) -> List[InvitationResponse]:
-    """
-    El paciente ve las invitaciones pendientes que ha recibido.
-    Solo accesible por usuarios no-cuidadores.
-    """
     if current_user.is_caregiver:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Esta acción no está disponible para cuidadores",
         )
 
-    now = datetime.now(UTC)
     invitations = (
         db.query(CaregiverInvitation)
         .filter(
             CaregiverInvitation.patient_email == current_user.email,
             CaregiverInvitation.status == InvitationStatus.pending,
-            CaregiverInvitation.expires_at > now,
+            CaregiverInvitation.expires_at > datetime.now(UTC),
         )
         .all()
     )
@@ -120,22 +164,21 @@ def accept_invitation(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
-    """
-    El paciente acepta una invitación. Crea el registro Patient si no existe.
-    Solo accesible por usuarios no-cuidadores.
-    """
     if current_user.is_caregiver:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Esta acción no está disponible para cuidadores",
         )
 
-    now = datetime.now(UTC)
-    invitation = db.query(CaregiverInvitation).filter(
-        CaregiverInvitation.id == invitation_id,
-        CaregiverInvitation.patient_email == current_user.email,
-        CaregiverInvitation.status == InvitationStatus.pending,
-    ).first()
+    invitation = (
+        db.query(CaregiverInvitation)
+        .filter(
+            CaregiverInvitation.id == invitation_id,
+            CaregiverInvitation.patient_email == current_user.email,
+            CaregiverInvitation.status == InvitationStatus.pending,
+        )
+        .first()
+    )
 
     if not invitation:
         raise HTTPException(
@@ -143,17 +186,15 @@ def accept_invitation(
             detail="Invitación no encontrada",
         )
 
-    expires_at = invitation.expires_at
-    if expires_at.tzinfo is None:
-        expires_at = expires_at.replace(tzinfo=UTC)
-    if expires_at < now:
+    if _is_expired(invitation.expires_at):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="La invitación ha expirado",
         )
 
-    # Verificar si el paciente ya está vinculado a otro cuidador
-    existing_patient = db.query(Patient).filter(Patient.user_id == current_user.id).first()
+    existing_patient = (
+        db.query(Patient).filter(Patient.user_id == current_user.id).first()
+    )
     if existing_patient:
         if str(existing_patient.caregiver_id) != str(invitation.caregiver_id):
             raise HTTPException(
@@ -186,21 +227,21 @@ def reject_invitation(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
-    """
-    El paciente rechaza una invitación.
-    Solo accesible por usuarios no-cuidadores.
-    """
     if current_user.is_caregiver:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Esta acción no está disponible para cuidadores",
         )
 
-    invitation = db.query(CaregiverInvitation).filter(
-        CaregiverInvitation.id == invitation_id,
-        CaregiverInvitation.patient_email == current_user.email,
-        CaregiverInvitation.status == InvitationStatus.pending,
-    ).first()
+    invitation = (
+        db.query(CaregiverInvitation)
+        .filter(
+            CaregiverInvitation.id == invitation_id,
+            CaregiverInvitation.patient_email == current_user.email,
+            CaregiverInvitation.status == InvitationStatus.pending,
+        )
+        .first()
+    )
 
     if not invitation:
         raise HTTPException(
@@ -208,10 +249,7 @@ def reject_invitation(
             detail="Invitación no encontrada",
         )
 
-    expires_at = invitation.expires_at
-    if expires_at.tzinfo is None:
-        expires_at = expires_at.replace(tzinfo=UTC)
-    if expires_at < datetime.now(UTC):
+    if _is_expired(invitation.expires_at):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="La invitación ha expirado",

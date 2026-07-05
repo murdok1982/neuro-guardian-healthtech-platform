@@ -61,6 +61,17 @@ dependencies:
   # NUNCA almacenar aquí datos PHI
   shared_preferences: ^2.3.2
 
+  # Reconocimiento de voz para pacientes con Alzheimer
+  speech_to_text: ^6.6.0
+
+  # Mapas para visualizar ubicación del paciente
+  flutter_map: ^7.0.2
+  latlong2: ^0.9.1
+
+  # Almacenamiento local offline con Hive
+  hive: ^2.2.3
+  hive_flutter: ^1.1.0
+
   # Protección de pantallas PHI — FLAG_SECURE en Android (bloquea capturas)
   flutter_windowmanager: ^0.2.0
 

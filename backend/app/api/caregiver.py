@@ -5,13 +5,15 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field as PydanticField
 from sqlalchemy.orm import Session
 
+from app.api.deps import require_caregiver, verify_patient_access
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.limiter import limiter
 from app.models import User, Patient, Medication, MedicationLog, CaregiverInvitation, InvitationStatus
 from app.schemas.caregiver import CaregiverDashboardResponse
 from app.schemas.activity import ActivityEventResponse
 from app.schemas.invitation import InvitationCreate, InvitationResponse
-from app.api.deps import require_caregiver
+from app.schemas.patient import PatientCreate
 
 router = APIRouter()
 
@@ -21,8 +23,7 @@ def get_dashboard(
     caregiver_id: str,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_caregiver),
-):
-    # SEGURIDAD: solo el propio cuidador puede ver su dashboard
+) -> CaregiverDashboardResponse:
     if str(current_user.id) != caregiver_id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -39,11 +40,11 @@ def get_dashboard(
     patients = db.query(Patient).filter(Patient.caregiver_id == caregiver_id).all()
     active_alerts = sum(1 for p in patients if p.last_known_status != "OK")
 
-    return {
-        "caregiver_id": caregiver_id,
-        "active_alerts": active_alerts,
-        "patients": patients,
-    }
+    return CaregiverDashboardResponse(
+        caregiver_id=caregiver_id,
+        active_alerts=active_alerts,
+        patients=patients,
+    )
 
 
 @router.get("/activity", response_model=List[ActivityEventResponse])
@@ -52,17 +53,12 @@ def get_caregiver_activity(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_caregiver),
 ) -> List[ActivityEventResponse]:
-    """
-    Devuelve el feed de actividad reciente de los pacientes del cuidador autenticado.
-    Actualmente incluye logs de confirmación de medicación.
-    """
     patients = db.query(Patient).filter(Patient.caregiver_id == current_user.id).all()
     patient_ids = [p.id for p in patients]
 
     if not patient_ids:
         return []
 
-    # Logs de medicación de los pacientes supervisados, ordenados por más reciente
     med_logs = (
         db.query(MedicationLog)
         .join(Medication, MedicationLog.medication_id == Medication.id)
@@ -84,7 +80,6 @@ def get_caregiver_activity(
             )
         )
 
-    # Eventos SOS: pacientes con estado SOS activo
     sos_patients = [p for p in patients if p.last_known_status == "SOS"]
     for p in sos_patients:
         events.append(ActivityEventResponse(
@@ -107,11 +102,6 @@ def create_invitation(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_caregiver),
 ) -> InvitationResponse:
-    """
-    El cuidador invita a un paciente por email. El paciente debe aceptar
-    antes de que se pueda completar la vinculación.
-    """
-    # Anti-spam: máximo 10 invitaciones pendientes por cuidador
     pending_count = (
         db.query(CaregiverInvitation)
         .filter(
@@ -120,13 +110,12 @@ def create_invitation(
         )
         .count()
     )
-    if pending_count >= 10:
+    if pending_count >= settings.MAX_PENDING_INVITATIONS:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Tienes demasiadas invitaciones pendientes. Espera a que sean respondidas.",
         )
 
-    # Verificar que el usuario destino existe (sin revelar si existe o no — mismo mensaje genérico)
     target_user = db.query(User).filter(
         User.email == data.patient_email,
         User.is_caregiver == False,
@@ -138,7 +127,6 @@ def create_invitation(
             detail="No se pudo procesar la invitación",
         )
 
-    # Sin invitaciones pendientes duplicadas para el mismo email desde este cuidador
     duplicate = db.query(CaregiverInvitation).filter(
         CaregiverInvitation.caregiver_id == current_user.id,
         CaregiverInvitation.patient_email == data.patient_email,
@@ -171,14 +159,6 @@ def create_invitation(
     )
 
 
-class PatientCreate(BaseModel):
-    user_id: str
-    address: Optional[str] = None
-    home_lat: Optional[float] = None
-    home_lng: Optional[float] = None
-    safe_radius_meters: int = 500
-
-
 class GeofenceUpdate(BaseModel):
     home_lat: float = PydanticField(ge=-90, le=90)
     home_lng: float = PydanticField(ge=-180, le=180)
@@ -193,11 +173,14 @@ def create_patient_profile(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_caregiver),
 ):
-    target = db.query(User).filter(User.id == data.user_id, User.is_caregiver == False).first()
+    target = db.query(User).filter(
+        User.id == data.user_id, User.is_caregiver == False
+    ).first()
     if not target:
-        raise HTTPException(status_code=400, detail="No se pudo completar la vinculación")
+        raise HTTPException(
+            status_code=400, detail="No se pudo completar la vinculación"
+        )
 
-    # SEGURIDAD: requiere invitación aceptada por el paciente antes de vincular
     accepted_invitation = db.query(CaregiverInvitation).filter(
         CaregiverInvitation.caregiver_id == current_user.id,
         CaregiverInvitation.patient_email == target.email,
@@ -211,7 +194,9 @@ def create_patient_profile(
 
     existing = db.query(Patient).filter(Patient.user_id == data.user_id).first()
     if existing:
-        raise HTTPException(status_code=400, detail="No se pudo completar la vinculación")
+        raise HTTPException(
+            status_code=400, detail="No se pudo completar la vinculación"
+        )
 
     patient = Patient(
         user_id=data.user_id,
@@ -224,7 +209,11 @@ def create_patient_profile(
     db.add(patient)
     db.commit()
     db.refresh(patient)
-    return {"id": patient.id, "user_id": patient.user_id, "caregiver_id": patient.caregiver_id}
+    return {
+        "id": patient.id,
+        "user_id": patient.user_id,
+        "caregiver_id": patient.caregiver_id,
+    }
 
 
 @router.put("/patients/{patient_id}/geofence")
@@ -234,12 +223,12 @@ def update_geofence(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_caregiver),
 ):
-    patient = db.query(Patient).filter(
-        Patient.id == patient_id,
-        Patient.caregiver_id == current_user.id,
-    ).first()
+    patient = db.query(Patient).filter(Patient.id == patient_id).first()
     if not patient:
-        raise HTTPException(status_code=404, detail="Paciente no encontrado o no autorizado")
+        raise HTTPException(status_code=404, detail="Paciente no encontrado")
+
+    verify_patient_access(patient, current_user)
+
     patient.home_lat = data.home_lat
     patient.home_lng = data.home_lng
     patient.safe_radius_meters = data.safe_radius_meters

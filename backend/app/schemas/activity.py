@@ -1,15 +1,12 @@
 from datetime import datetime
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 
 class ActivityEventResponse(BaseModel):
-    """Representa un evento de actividad reciente del paciente visible para el cuidador."""
-
     id: str
-    event_type: str   # "medication_confirmed" | "geofence_alert" | "sos"
+    event_type: str
     description: str
     occurred_at: datetime
-    severity: str     # "info" | "warning" | "critical"
+    severity: str
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)

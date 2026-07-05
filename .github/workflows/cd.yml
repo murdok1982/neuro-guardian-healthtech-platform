@@ -1,0 +1,92 @@
+name: CD — Continuous Deployment
+
+on:
+  push:
+    branches: [main]
+
+env:
+  PYTHON_VERSION: "3.11"
+  DOCKER_IMAGE: ghcr.io/${{ github.repository }}/api
+  STAGING_HOST: ${{ secrets.STAGING_HOST }}
+  PRODUCTION_HOST: ${{ secrets.PRODUCTION_HOST }}
+
+jobs:
+  deploy-to-staging:
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: backend
+          push: true
+          tags: |
+            ${{ env.DOCKER_IMAGE }}:${{ github.sha }}
+            ${{ env.DOCKER_IMAGE }}:staging-latest
+      - name: Deploy to staging
+        run: |
+          echo "Deploying to staging..."
+          ssh ${{ env.STAGING_HOST }} "
+            docker pull ${{ env.DOCKER_IMAGE }}:staging-latest && \
+            docker compose -f docker-compose.yml up -d api
+          "
+
+  run-migrations:
+    runs-on: ubuntu-latest
+    needs: deploy-to-staging
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Alembic migrations
+        run: |
+          ssh ${{ env.STAGING_HOST }} "
+            cd /app/neuroguardian && \
+            alembic upgrade head
+          "
+
+  smoke-tests:
+    runs-on: ubuntu-latest
+    needs: run-migrations
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+      - name: Smoke test — health endpoint
+        run: |
+          sleep 10
+          curl -f -s -o /dev/null -w "%{http_code}" \
+            https://staging.neuroguardian.com/health | grep 200
+      - name: Smoke test — API docs
+        run: |
+          curl -f -s -o /dev/null -w "%{http_code}" \
+            https://staging.neuroguardian.com/docs | grep 200
+
+  deploy-to-production:
+    runs-on: ubuntu-latest
+    needs: smoke-tests
+    environment: production
+    concurrency: production
+    steps:
+      - uses: actions/checkout@v4
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Tag and push production image
+        run: |
+          docker buildx imagetools create \
+            ${{ env.DOCKER_IMAGE }}:${{ github.sha }} \
+            --tag ${{ env.DOCKER_IMAGE }}:production-latest
+      - name: Blue-green deploy to production
+        run: |
+          chmod +x deploy/blue-green-deploy.sh
+          bash deploy/blue-green-deploy.sh ${{ env.PRODUCTION_HOST }} \
+            ${{ env.DOCKER_IMAGE }}:${{ github.sha }}

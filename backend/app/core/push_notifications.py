@@ -13,9 +13,14 @@ def _ensure_fcm_initialized() -> bool:
     if _fcm_initialized:
         return True
     creds_path = os.getenv("GOOGLE_APPLICATION_CREDENTIALS")
-    if not creds_path or not os.path.exists(creds_path):
+    if not creds_path:
         logger.warning(
-            "FCM no configurado: GOOGLE_APPLICATION_CREDENTIALS no definida o archivo no existe"
+            "FCM no configurado: GOOGLE_APPLICATION_CREDENTIALS no definida"
+        )
+        return False
+    if not os.path.exists(creds_path):
+        logger.warning(
+            "FCM no configurado: archivo de credenciales no existe: %s", creds_path
         )
         return False
     try:
@@ -27,9 +32,25 @@ def _ensure_fcm_initialized() -> bool:
             firebase_admin.initialize_app(cred)
         _fcm_initialized = True
         return True
+    except ImportError:
+        logger.error(
+            "FCM: firebase-admin no está instalado"
+        )
+        return False
+    except FileNotFoundError:
+        logger.error(
+            "FCM: archivo de credenciales no encontrado: %s", creds_path
+        )
+        return False
+    except ValueError as exc:
+        logger.error(
+            "FCM: archivo de credenciales invalido: %s", exc
+        )
+        return False
     except Exception as exc:
         logger.error(
-            "Error inicializando Firebase Admin: tipo=%s", type(exc).__name__
+            "Error inicializando Firebase Admin: tipo=%s detalle=%s",
+            type(exc).__name__, exc,
         )
         return False
 
@@ -40,12 +61,6 @@ async def send_push_notification(
     body: str,
     data: Optional[dict] = None,
 ) -> bool:
-    """
-    Envía notificación push via FCM.
-    Returns True si se envió correctamente, False si falló o FCM no está configurado.
-
-    PRIVACIDAD: no loguear device_token ni datos del paciente (PHI).
-    """
     if not _ensure_fcm_initialized():
         return False
     try:
@@ -56,13 +71,16 @@ async def send_push_notification(
             data={k: str(v) for k, v in (data or {}).items()},
             token=device_token,
         )
-        # firebase_admin.messaging.send es síncrono — ejecutar en threadpool
         loop = asyncio.get_event_loop()
         await loop.run_in_executor(None, messaging.send, msg)
         return True
+    except ImportError:
+        logger.error("FCM: firebase_admin.messaging no disponible")
+        return False
     except Exception as exc:
         logger.error(
-            "Error enviando push notification: tipo=%s", type(exc).__name__
+            "Error enviando push notification: tipo=%s detalle=%s",
+            type(exc).__name__, exc,
         )
         return False
 
@@ -70,7 +88,6 @@ async def send_push_notification(
 async def notify_geofence_alert(
     caregiver_device_token: str, patient_id: str
 ) -> None:
-    """Notifica al cuidador que el paciente puede haber salido del área segura."""
     await send_push_notification(
         device_token=caregiver_device_token,
         title="Alerta de ubicacion",
@@ -80,10 +97,6 @@ async def notify_geofence_alert(
 
 
 async def notify_medication_reminder(patient_device_token: str) -> None:
-    """
-    Recuerda al paciente que tome su medicación.
-    El nombre del medicamento no se incluye en el body por privacidad (PHI).
-    """
     await send_push_notification(
         device_token=patient_device_token,
         title="Hora de tu medicacion",
@@ -95,7 +108,6 @@ async def notify_medication_reminder(patient_device_token: str) -> None:
 async def notify_sos(
     caregiver_device_token: str, patient_id: str
 ) -> None:
-    """Notifica al cuidador que el paciente activó SOS."""
     await send_push_notification(
         device_token=caregiver_device_token,
         title="SOS activado",

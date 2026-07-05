@@ -1,18 +1,28 @@
+import os
+from unittest.mock import AsyncMock, patch
+
+os.environ["DATABASE_URL"] = "sqlite:///:memory:"
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
 
+import app.core.database as database_module
 from app.main import app
-from app.core.database import Base, get_db
+from app.core.database import Base, get_db, SessionLocal
 
-SQLALCHEMY_TEST_URL = "sqlite:///./test_neuroguardian.db"
+SQLALCHEMY_TEST_URL = "sqlite:///:memory:"
 
 engine = create_engine(
     SQLALCHEMY_TEST_URL,
     connect_args={"check_same_thread": False},
+    poolclass=StaticPool,
 )
 TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+database_module.engine = engine
+database_module.SessionLocal = TestingSessionLocal
 
 
 def override_get_db():
@@ -23,11 +33,30 @@ def override_get_db():
         db.close()
 
 
-@pytest.fixture(autouse=True, scope="session")
-def setup_db():
+@pytest.fixture(autouse=True, scope="function")
+def ensure_schema():
+    Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)
     yield
     Base.metadata.drop_all(bind=engine)
+
+
+
+
+@pytest.fixture(autouse=True)
+def mock_redis():
+    with patch("app.core.redis_client.get_redis") as mock:
+        mock_redis_instance = AsyncMock()
+        mock.return_value = mock_redis_instance
+        yield mock
+
+
+@pytest.fixture(autouse=True)
+def disable_rate_limiting():
+    import app.core.limiter as limiter_module
+    limiter_module.limiter.enabled = False
+    yield
+    limiter_module.limiter.enabled = True
 
 
 @pytest.fixture
@@ -46,7 +75,7 @@ def registered_patient(client):
         "password": "Test1234!",
         "is_caregiver": False,
     })
-    assert resp.status_code == 201
+    assert resp.status_code == 201, f"Register patient failed: {resp.text}"
     return resp.json()
 
 
@@ -58,7 +87,7 @@ def registered_caregiver(client):
         "password": "Care1234!",
         "is_caregiver": True,
     })
-    assert resp.status_code == 201
+    assert resp.status_code == 201, f"Register caregiver failed: {resp.text}"
     return resp.json()
 
 

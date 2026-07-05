@@ -7,11 +7,13 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 from app.core.database import Base
-from app.models import *  # noqa: F401,F403
+from app.models import (
+    User, Patient, Medication, MedicationLog, CaregiverInvitation,
+    DomainEventModel, WebhookModel, ApiKeyModel, RevokedRefreshToken,
+)
 
 config = context.config
 
-# Sobreescribir URL desde variable de entorno si existe
 database_url = os.getenv("DATABASE_URL")
 if database_url:
     config.set_main_option("sqlalchemy.url", database_url)

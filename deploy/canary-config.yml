@@ -1,0 +1,47 @@
+# Configuración de Canary Release para NeuroGuardian API
+# Se referencia desde canary-deploy.sh
+
+canary:
+  # Pesos de tráfico por fase (porcentaje a canary)
+  phases:
+    - weight: 10
+      duration_seconds: 300
+      label: "fase-1 (10%) — validación inicial"
+    - weight: 50
+      duration_seconds: 300
+      label: "fase-2 (50%) — escalado medio"
+    - weight: 100
+      duration_seconds: 150
+      label: "fase-3 (100%) — promoción total"
+
+monitoring:
+  error_threshold_percent: 1.0
+  latency_threshold_ms: 500
+  check_interval_seconds: 30
+  prometheus_url: "http://localhost:9090"
+
+  metrics:
+    - name: "HTTP 5xx rate"
+      query: 'rate(http_requests_total{status=~"5.."}[1m]) / rate(http_requests_total[1m]) * 100'
+      threshold: 1.0
+    - name: "p99 latency"
+      query: 'histogram_quantile(0.99, rate(http_request_duration_seconds_bucket[1m])) * 1000'
+      threshold: 1000
+
+rollback:
+  automatic: true
+  max_retries: 3
+  healthcheck_retries: 10
+  healthcheck_interval_seconds: 5
+
+containers:
+  stable:
+    name: neuroguardian-stable
+    port: 8001
+  canary:
+    name: neuroguardian-canary
+    port: 8002
+
+nginx:
+  config_path: /etc/nginx/sites-enabled/neuroguardian
+  reload_command: "nginx -s reload"
