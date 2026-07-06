@@ -65,8 +65,7 @@ dependencies:
   speech_to_text: ^6.6.0
 
   # Mapas para visualizar ubicación del paciente
-  flutter_map: ^7.0.2
-  latlong2: ^0.9.1
+  # Flutter_map eliminado temporalmente (no funcional), se reimplementará con mapbox en Sprint 5
 
   # Almacenamiento local offline con Hive
   hive: ^2.2.3
@@ -75,12 +74,17 @@ dependencies:
   # Protección de pantallas PHI — FLAG_SECURE en Android (bloquea capturas)
   flutter_windowmanager: ^0.2.0
 
+  # Crypto — SHA-256 para SSL pinning
+  crypto: ^3.0.6
+
+  # Notificaciones locales
+  flutter_local_notifications: ^18.0.1
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
-  build_runner: ^2.4.13
-  riverpod_generator: ^2.4.3
+  # build_runner y riverpod_generator eliminados — no se usan (providers manuales)
 
 flutter:
   uses-material-design: true

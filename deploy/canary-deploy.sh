@@ -1,22 +1,17 @@
 #!/bin/bash
 set -euo pipefail
 
-# Canary Release para NeuroGuardian API
-# Uso: ./canary-deploy.sh <host> <new_image_tag> [canary_weight_percent]
-# Ej:  ./canary-deploy.sh user@prod-server neuroguardian/api:v2.0.0 10
-
 HOST="${1:?Error: Host requerido}"
 NEW_IMAGE="${2:?Error: Docker image tag requerido}"
 CANARY_WEIGHT="${3:-10}"
 
 PROJECT_DIR="/opt/neuroguardian"
 NGINX_CONF="/etc/nginx/sites-enabled/neuroguardian"
-CANARY_CONF="$PROJECT_DIR/deploy/canary-config.yml"
+COMPOSE_FILE="$PROJECT_DIR/docker-compose.yml"
+ENV_FILE="$PROJECT_DIR/.env"
 
 STABLE_PORT=8001
 CANARY_PORT=8002
-STABLE_CONTAINER="neuroguardian-stable"
-CANARY_CONTAINER="neuroguardian-canary"
 
 MONITOR_INTERVAL=30
 CANARY_STEP_TIME=300
@@ -29,17 +24,34 @@ validate_percentage() {
   fi
 }
 
+healthcheck_service() {
+  local port="$1"
+  local label="$2"
+  echo "[healthcheck] Verificando $label en puerto $port..."
+  for i in $(seq 1 10); do
+    if curl -sf -o /dev/null "http://localhost:$port/health" --connect-to "::localhost:$port"; then
+      echo "[healthcheck] $label responde correctamente"
+      return 0
+    fi
+    echo "[healthcheck] Intento $i/10 - esperando..."
+    sleep 5
+  done
+  echo "[healthcheck] ERROR: $label no responde"
+  return 1
+}
+
 deploy_canary() {
   echo "[canary] Desplegando canary $NEW_IMAGE con peso $CANARY_WEIGHT%..."
   ssh "$HOST" "
     docker pull $NEW_IMAGE
-    docker rm -f $CANARY_CONTAINER 2>/dev/null || true
-    docker run -d \
-      --name $CANARY_CONTAINER \
-      --network neuroguardian \
+    docker compose -f $COMPOSE_FILE --env-file $ENV_FILE run -d \
+      --name neuroguardian-canary \
+      --network neuroguardian_default \
       -p 127.0.0.1:$CANARY_PORT:8000 \
-      -e DATABASE_URL=postgresql://neuro_user:\${POSTGRES_PASSWORD}@db:5432/neuroguardian \
-      -e REDIS_URL=redis://redis:6379/0 \
+      -e ALLOWED_ORIGINS=\${ALLOWED_ORIGINS} \
+      -e DATABASE_URL=\${DATABASE_URL} \
+      -e REDIS_URL=\${REDIS_URL} \
+      -e SECRET_KEY=\${SECRET_KEY} \
       -e ENVIRONMENT=production \
       $NEW_IMAGE
   "
@@ -59,6 +71,23 @@ upstream neuroguardian {
 server {
     listen 80;
     server_name neuroguardian.com api.neuroguardian.com;
+    return 301 https://\$host\$request_uri;
+}
+
+server {
+    listen 443 ssl http2;
+    server_name neuroguardian.com api.neuroguardian.com;
+
+    ssl_certificate /etc/nginx/certs/fullchain.pem;
+    ssl_certificate_key /etc/nginx/certs/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header X-Frame-Options DENY always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'" always;
+    add_header Referrer-Policy strict-origin-when-cross-origin always;
+    add_header Permissions-Policy "geolocation=(self), microphone=()" always;
 
     location / {
         proxy_pass http://neuroguardian;
@@ -67,7 +96,18 @@ server {
         proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto \$scheme;
         proxy_set_header X-Canary canary_weight=$canary_weight;
-        proxy_read_timeout 90s;
+        proxy_read_timeout 60s;
+        proxy_connect_timeout 10s;
+    }
+
+    location /ws/ {
+        proxy_pass http://neuroguardian;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade \$http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host \$host;
+        proxy_read_timeout 60s;
+        proxy_connect_timeout 10s;
     }
 }
 NGINX
@@ -85,7 +125,6 @@ monitor_error_rate() {
 
   while [ $SECONDS -lt $end_time ]; do
     sleep "$MONITOR_INTERVAL"
-    # Consultar métricas de Prometheus si está disponible
     local error_rate
     error_rate=$(ssh "$HOST" "
       curl -sf http://localhost:9090/api/v1/query \
@@ -106,10 +145,8 @@ monitor_error_rate() {
 rollback_canary() {
   echo "[rollback] Revirtiendo canary..."
   ssh "$HOST" "
-    docker rm -f $CANARY_CONTAINER 2>/dev/null || true
+    docker compose -f $COMPOSE_FILE rm -sf neuroguardian-canary 2>/dev/null || true
   "
-  update_nginx_weight 0
-  # Restaurar nginx a stable puro
   ssh "$HOST" "cat > $NGINX_CONF" <<NGINX
 upstream neuroguardian {
     server 127.0.0.1:$STABLE_PORT;
@@ -122,8 +159,7 @@ NGINX
 promote_canary() {
   echo "[promote] Promoviendo canary a stable..."
   ssh "$HOST" "
-    docker rm -f $STABLE_CONTAINER 2>/dev/null || true
-    docker rename $CANARY_CONTAINER $STABLE_CONTAINER
+    docker compose -f $COMPOSE_FILE rm -sf neuroguardian-stable 2>/dev/null || true
   "
   update_nginx_weight 0
   ssh "$HOST" "cat > $NGINX_CONF" <<NGINX
@@ -135,7 +171,6 @@ NGINX
   echo "[promote] Canary promovido a stable exitosamente"
 }
 
-# === MAIN ===
 echo "=== Canary Release: NeuroGuardian API ==="
 echo "Host: $HOST"
 echo "Nueva imagen: $NEW_IMAGE"
@@ -143,15 +178,24 @@ echo "Peso inicial: $CANARY_WEIGHT%"
 
 validate_percentage
 
-# Paso 1: Desplegar canary con peso inicial
+if ! healthcheck_service "$STABLE_PORT" "stable"; then
+  echo "[error] Stack stable no disponible. Abortando."
+  exit 1
+fi
+
 deploy_canary
+if ! healthcheck_service "$CANARY_PORT" "canary"; then
+  echo "[error] Canary no saludable. Ejecutando rollback automático."
+  rollback_canary
+  exit 1
+fi
+
 update_nginx_weight
 if ! monitor_error_rate "$CANARY_STEP_TIME" "fase-1 (${CANARY_WEIGHT}%)"; then
   rollback_canary
   exit 1
 fi
 
-# Paso 2: Subir a 50%
 CANARY_WEIGHT=50
 update_nginx_weight
 if ! monitor_error_rate "$CANARY_STEP_TIME" "fase-2 (50%)"; then
@@ -159,7 +203,6 @@ if ! monitor_error_rate "$CANARY_STEP_TIME" "fase-2 (50%)"; then
   exit 1
 fi
 
-# Paso 3: 100%
 CANARY_WEIGHT=100
 update_nginx_weight
 if ! monitor_error_rate "$((CANARY_STEP_TIME / 2))" "fase-3 (100%)"; then
@@ -167,7 +210,6 @@ if ! monitor_error_rate "$((CANARY_STEP_TIME / 2))" "fase-3 (100%)"; then
   exit 1
 fi
 
-# Promover a stable
 promote_canary
 
 echo ""

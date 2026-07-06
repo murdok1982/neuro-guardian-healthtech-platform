@@ -4,6 +4,7 @@ filebeat.inputs:
       - /var/lib/docker/containers/*/*.log
     fields:
       service: neuroguardian
+      environment: ${ENVIRONMENT:-production}
     json.keys_under_root: true
     json.add_error_key: true
     json.overwrite_keys: true
@@ -15,9 +16,15 @@ processors:
       fields: ["message"]
       target: ""
       overwrite_keys: true
+  - drop_fields:
+      fields: ["patient_name", "diagnosis", "medication", "location", "latitude", "longitude"]
 
 output.logstash:
   hosts: ["logstash:5044"]
+  ssl:
+    certificate_authorities: ["/etc/filebeat/certs/ca.crt"]
+    certificate: "/etc/filebeat/certs/filebeat.crt"
+    key: "/etc/filebeat/certs/filebeat.key"
 
 logging.level: info
 logging.to_files: false

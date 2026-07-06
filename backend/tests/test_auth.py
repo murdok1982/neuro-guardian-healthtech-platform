@@ -1,4 +1,4 @@
-def test_register_returns_tokens(client):
+def test_register_returns_tokens(client, disable_rate_limit):
     resp = client.post("/api/v1/auth/register", json={
         "email": "newuser@test.com",
         "full_name": "Nuevo Usuario",
@@ -56,3 +56,15 @@ def test_get_me(client, patient_headers):
 def test_get_me_unauthenticated(client):
     resp = client.get("/api/v1/users/me")
     assert resp.status_code == 401
+
+
+def test_login_rate_limit_after_6_attempts(client, disable_rate_limit):
+    import app.core.limiter as limiter_module
+    limiter_module.limiter.enabled = True
+    for i in range(6):
+        resp = client.post("/api/v1/auth/login/json", json={
+            "email": "nonexistent@test.com",
+            "password": "WrongPass1!",
+        })
+    assert resp.status_code == 429
+    assert "rate_limit_exceeded" in resp.text.lower() or "429" in str(resp.status_code)

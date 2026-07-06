@@ -1,17 +1,11 @@
 #!/bin/bash
 set -euo pipefail
 
-# Blue-Green Deployment para NeuroGuardian API
-# Uso: ./blue-green-deploy.sh <host> <docker_image_tag>
-# Ej:  ./blue-green-deploy.sh user@prod-server neuroguardian/api:v1.2.3
-
 HOST="${1:?Error: Host requerido (user@hostname)}"
 IMAGE_TAG="${2:?Error: Docker image tag requerido}"
 PROJECT_DIR="/opt/neuroguardian"
 NGINX_CONF="/etc/nginx/sites-enabled/neuroguardian"
 COMPOSE_FILE="docker-compose.yml"
-COMPOSE_BLUE="docker-compose.blue.yml"
-COMPOSE_GREEN="docker-compose.green.yml"
 HEALTH_URL="http://localhost:8000/health"
 MAX_RETRIES=12
 RETRY_INTERVAL=5
@@ -50,6 +44,21 @@ healthcheck() {
   done
   echo "[healthcheck] ERROR: Stack $stack no responde tras $((MAX_RETRIES * RETRY_INTERVAL))s"
   return 1
+}
+
+healthcheck_dependencies() {
+  local stack="$1"
+  echo "[healthcheck] Verificando dependencias (DB y Redis)..."
+  ssh "$HOST" "docker compose -p neuroguardian-${stack} exec -T db pg_isready -U neuro_user -d neuroguardian" 2>/dev/null || {
+    echo "[healthcheck] DB no disponible para stack $stack"
+    return 1
+  }
+  ssh "$HOST" "docker compose -p neuroguardian-${stack} exec -T redis redis-cli ping" 2>/dev/null || {
+    echo "[healthcheck] Redis no disponible para stack $stack"
+    return 1
+  }
+  echo "[healthcheck] Dependencias OK para stack $stack"
+  return 0
 }
 
 switch_traffic() {
@@ -94,35 +103,23 @@ fi
 
 echo "[deploy] Desplegando stack $INACTIVE en puerto $INACTIVE_PORT..."
 
-# Publicar imagen y desplegar stack inactivo
-ssh "$HOST" "
-  docker pull $IMAGE_TAG
-  cat > $PROJECT_DIR/$COMPOSE_FILE <<'COMPOSE'
-version: '3.8'
-services:
-  api-${INACTIVE}:
-    image: $IMAGE_TAG
-    ports:
-      - '127.0.0.1:${INACTIVE_PORT}:8000'
-    environment:
-      - DATABASE_URL=postgresql://neuro_user:\${POSTGRES_PASSWORD}@db:5432/neuroguardian
-      - REDIS_URL=redis://redis:6379/0
-      - ENVIRONMENT=production
-    healthcheck:
-      test: ['CMD', 'python', '-c', 'import urllib.request,sys; sys.exit(0 if urllib.request.urlopen(\"http://127.0.0.1:8000/health\").status == 200 else 1)']
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 30s
-    restart: unless-stopped
-COMPOSE
-  docker compose -p neuroguardian-${INACTIVE} -f $PROJECT_DIR/$COMPOSE_FILE up -d
-"
+# Desplegar stack inactivo usando el docker-compose.yml base con tag modificado
+ssh "$HOST" "docker pull $IMAGE_TAG"
+ssh "$HOST" "sed 's|image: .*|image: $IMAGE_TAG|' $PROJECT_DIR/$COMPOSE_FILE > $PROJECT_DIR/docker-compose.${INACTIVE}.yml"
+ssh "$HOST" "docker compose -p neuroguardian-${INACTIVE} -f $PROJECT_DIR/docker-compose.${INACTIVE}.yml up -d"
+
+# Verificar dependencias (BD, Redis)
+if ! healthcheck_dependencies "$INACTIVE"; then
+  echo "[error] Dependencias no disponibles para stack $INACTIVE"
+  ssh "$HOST" "docker compose -p neuroguardian-$INACTIVE -f $PROJECT_DIR/docker-compose.${INACTIVE}.yml down"
+  rollback "$ACTIVE" "$ACTIVE_PORT"
+  exit 1
+fi
 
 # Healthcheck del stack inactivo
 if ! healthcheck "$INACTIVE" "$INACTIVE_PORT"; then
   echo "[error] Healthcheck fallo para stack $INACTIVE"
-  ssh "$HOST" "docker compose -p neuroguardian-$INACTIVE -f $PROJECT_DIR/$COMPOSE_FILE down"
+  ssh "$HOST" "docker compose -p neuroguardian-$INACTIVE -f $PROJECT_DIR/docker-compose.${INACTIVE}.yml down"
   rollback "$ACTIVE" "$ACTIVE_PORT"
   exit 1
 fi
@@ -139,7 +136,7 @@ fi
 
 # Detener stack viejo
 echo "[cleanup] Deteniendo stack $ACTIVE (anterior)..."
-ssh "$HOST" "docker compose -p neuroguardian-$ACTIVE -f $PROJECT_DIR/$COMPOSE_FILE down" || true
+ssh "$HOST" "docker compose -p neuroguardian-$ACTIVE -f $PROJECT_DIR/docker-compose.${ACTIVE}.yml down" || true
 
 echo ""
 echo "=== Deploy completado exitosamente ==="

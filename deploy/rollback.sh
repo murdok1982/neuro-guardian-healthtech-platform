@@ -1,18 +1,16 @@
 #!/bin/bash
 set -euo pipefail
 
-# Rollback Automático para NeuroGuardian API
-# Monitorea error rate y revierte al último deploy exitoso si >5%
-# Uso: ./rollback.sh <host>
-# Ej:  ./rollback.sh user@prod-server
-
 HOST="${1:?Error: Host requerido (user@hostname)}"
 PROJECT_DIR="/opt/neuroguardian"
 NGINX_CONF="/etc/nginx/sites-enabled/neuroguardian"
+COMPOSE_FILE="$PROJECT_DIR/docker-compose.yml"
+ENV_FILE="$PROJECT_DIR/.env"
 PROMETHEUS_URL="http://localhost:9090"
 SLACK_WEBHOOK="${SLACK_WEBHOOK_URL:-}"
 ERROR_THRESHOLD=5.0
 CHECK_INTERVAL=30
+MONITOR_TIMEOUT=3600
 
 LATEST_TAG_FILE="$PROJECT_DIR/.latest-stable-tag"
 LAST_DEPLOY_LOG="$PROJECT_DIR/.last-deploy.log"
@@ -70,7 +68,6 @@ perform_rollback() {
 
   log "Iniciando rollback a imagen: $previous_tag"
 
-  # Obtener stack activo desde nginx
   local active_port
   active_port=$(ssh "$HOST" "
     grep -oP 'server\s+127\.0\.0\.1:\K[0-9]+' $NGINX_CONF | head -1
@@ -83,7 +80,6 @@ perform_rollback() {
     inactive_port=8001
   fi
 
-  # Desplegar stack inactivo con tag anterior
   local stack_name
   if [ "$inactive_port" = "8002" ]; then
     stack_name="green"
@@ -92,59 +88,50 @@ perform_rollback() {
   fi
 
   log "Desplegando stack $stack_name (puerto $inactive_port) con imagen $previous_tag..."
+
   ssh "$HOST" "
     docker pull $previous_tag
-    docker run -d \
-      --name neuroguardian-rollback-$stack_name \
-      --network neuroguardian \
-      -p 127.0.0.1:$inactive_port:8000 \
-      -e DATABASE_URL=postgresql://neuro_user:\${POSTGRES_PASSWORD}@db:5432/neuroguardian \
-      -e REDIS_URL=redis://redis:6379/0 \
-      -e ENVIRONMENT=production \
-      $previous_tag
+    sed 's|image: .*|image: $previous_tag|' $COMPOSE_FILE > $PROJECT_DIR/docker-compose.rollback.yml
+    docker compose -p neuroguardian-rollback -f $PROJECT_DIR/docker-compose.rollback.yml up -d
   "
 
-  # Healthcheck
   sleep 10
   if ! curl -sf -o /dev/null "http://localhost:$inactive_port/health" --connect-to "::localhost:$inactive_port"; then
     error "Rollback: healthcheck fallo para stack $stack_name"
     notify_slack "Rollback: healthcheck fallo al desplegar $previous_tag"
-    ssh "$HOST" "docker rm -f neuroguardian-rollback-$stack_name" || true
+    ssh "$HOST" "docker compose -p neuroguardian-rollback -f $PROJECT_DIR/docker-compose.rollback.yml down" || true
     return 1
   fi
 
-  # Switch de tráfico
   log "Redirigiendo trafico a stack $stack_name..."
-  ssh "$HOST" "cat > $NGINX_CONF" <<NGINX
-upstream neuroguardian {
-    server 127.0.0.1:$inactive_port;
-}
-NGINX
+  sed "s/upstream neuroguardian { server [^:]*:[0-9]*; }/upstream neuroguardian { server 127.0.0.1:$inactive_port; }/" \
+    "$PROJECT_DIR/deploy/nginx-blue-green.conf" | \
+    ssh "$HOST" "cat > $NGINX_CONF"
   ssh "$HOST" "nginx -s reload"
 
-  # Limpiar contenedor actual y renombrar rollback
   local current_container
   current_container=$(ssh "$HOST" "docker ps --filter name=neuroguardian --format '{{.Names}}' | head -1" 2>/dev/null || echo "")
   if [ -n "$current_container" ]; then
-    ssh "$HOST" "docker rm -f $current_container" || true
+    old_stack_name=$(ssh "$HOST" "docker inspect $current_container --format '{{.Name}}' | sed 's|/||'")
+    ssh "$HOST" "docker compose -p $old_stack_name -f $COMPOSE_FILE down" || true
   fi
-  ssh "$HOST" "docker rename neuroguardian-rollback-$stack_name neuroguardian-$stack_name" || true
 
   log "Rollback completado a $previous_tag"
   notify_slack "Rollback completado a $previous_tag"
   return 0
 }
 
-# === MAIN ===
 log "=== Rollback Monitor iniciado ==="
 log "Host: $HOST"
 log "Umbral de error: ${ERROR_THRESHOLD}%"
 log "Intervalo de chequeo: ${CHECK_INTERVAL}s"
+log "Timeout: ${MONITOR_TIMEOUT}s"
 
 ERROR_COUNT=0
 MAX_ERRORS=3
+START_TIME=$SECONDS
 
-while true; do
+while [ $((SECONDS - START_TIME)) -lt $MONITOR_TIMEOUT ]; do
   ERROR_RATE=$(get_current_error_rate)
   log "Error rate actual: ${ERROR_RATE}%"
 
@@ -172,3 +159,5 @@ while true; do
 
   sleep "$CHECK_INTERVAL"
 done
+
+log "Monitor finalizado por timeout (${MONITOR_TIMEOUT}s)"

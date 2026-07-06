@@ -9,14 +9,17 @@ from jwt import PyJWTError
 from pydantic import BaseModel, EmailStr
 from sqlalchemy.orm import Session
 
+from app.application.use_cases.auth_use_cases import (
+    LoginUseCase, LoginInput,
+    RegisterUseCase, RegisterInput,
+)
 from app.core.config import settings
+from app.core.container import get_container
 from app.core.database import get_db
 from app.core.limiter import limiter
 from app.core.security import (
     create_access_token,
     create_refresh_token,
-    get_password_hash,
-    verify_password,
 )
 from app.models import RevokedRefreshToken, User as DBUser
 from app.schemas.user import RefreshRequest, Token, UserCreate, UserResponse
@@ -48,44 +51,35 @@ class LoginRequest(BaseModel):
     password: str
 
 
-def _authenticate_user(email: str, password: str, db: Session) -> DBUser:
-    user = db.query(DBUser).filter(DBUser.email == email).first()
-    if not user or not verify_password(password, user.hashed_password):
-        raise _INVALID_CREDENTIALS_ERROR
-    if not user.is_active:
-        raise _INACTIVE_ACCOUNT_ERROR
-    return user
-
-
-def _build_token_response(user: DBUser) -> Token:
-    token_data = {"sub": user.email, "id": str(user.id)}
+def _build_token_response_from_use_case(result) -> Token:
     return Token(
-        access_token=create_access_token(data=token_data),
-        refresh_token=create_refresh_token(data=token_data),
+        access_token=result.access_token,
+        refresh_token=result.refresh_token,
         token_type="bearer",
-        user=UserResponse.model_validate(user),
+        user=UserResponse(
+            id=str(result.user.id),
+            email=result.user.email,
+            full_name=result.user.full_name,
+            is_caregiver=result.user.is_caregiver,
+        ),
     )
 
 
 @router.post("/register", response_model=Token, status_code=status.HTTP_201_CREATED)
 @limiter.limit("5/minute")
 def register(request: Request, user_in: UserCreate, db: Session = Depends(get_db)):
-    existing = db.query(DBUser).filter(DBUser.email == user_in.email).first()
-    if existing:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="No fue posible crear la cuenta. Verifica los datos e intenta de nuevo.",
-        )
-
-    db_user = DBUser(
-        email=user_in.email,
-        hashed_password=get_password_hash(user_in.password),
-        full_name=user_in.full_name.strip(),
-        is_caregiver=user_in.is_caregiver,
-    )
-    db.add(db_user)
-    db.commit()
-    return _build_token_response(db_user)
+    container = get_container(db)
+    use_case = RegisterUseCase(container.user_repository)
+    try:
+        result = use_case.execute(RegisterInput(
+            email=user_in.email,
+            password=user_in.password,
+            full_name=user_in.full_name,
+            is_caregiver=user_in.is_caregiver,
+        ))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return _build_token_response_from_use_case(result)
 
 
 @router.post("/login", response_model=Token)
@@ -95,15 +89,25 @@ def login_for_access_token(
     db: Session = Depends(get_db),
     form_data: OAuth2PasswordRequestForm = Depends(),
 ):
-    user = _authenticate_user(form_data.username, form_data.password, db)
-    return _build_token_response(user)
+    container = get_container(db)
+    use_case = LoginUseCase(container.user_repository)
+    try:
+        result = use_case.execute(LoginInput(email=form_data.username, password=form_data.password))
+    except ValueError as exc:
+        raise HTTPException(status_code=401, detail=str(exc))
+    return _build_token_response_from_use_case(result)
 
 
 @router.post("/login/json", response_model=Token)
 @limiter.limit("5/minute")
 def login_json(request: Request, body: LoginRequest, db: Session = Depends(get_db)):
-    user = _authenticate_user(body.email, body.password, db)
-    return _build_token_response(user)
+    container = get_container(db)
+    use_case = LoginUseCase(container.user_repository)
+    try:
+        result = use_case.execute(LoginInput(email=body.email, password=body.password))
+    except ValueError as exc:
+        raise HTTPException(status_code=401, detail=str(exc))
+    return _build_token_response_from_use_case(result)
 
 
 @router.post("/refresh", response_model=Token)
@@ -133,23 +137,25 @@ def refresh_tokens(
 
     user_id = str(user.id)
 
-    already_revoked = db.query(RevokedRefreshToken).filter(
-        RevokedRefreshToken.user_id == user_id
+    revoked_all = db.query(RevokedRefreshToken).filter(
+        RevokedRefreshToken.user_id == user_id,
+        RevokedRefreshToken.jti == f"revoke_all_{user_id}",
     ).first()
-    if already_revoked:
+    if revoked_all:
         raise _INVALID_REFRESH_ERROR
 
     existing = db.query(RevokedRefreshToken).filter(
-        RevokedRefreshToken.jti == jti
+        RevokedRefreshToken.jti == jti,
+        RevokedRefreshToken.user_id == user_id,
     ).first()
     if existing:
-        revoked = RevokedRefreshToken(
+        revoked_all = RevokedRefreshToken(
             id=str(uuid.uuid4()),
             jti=f"revoke_all_{user_id}",
             user_id=user_id,
             revoked_at=datetime.now(timezone.utc),
         )
-        db.add(revoked)
+        db.add(revoked_all)
         db.commit()
         raise _INVALID_REFRESH_ERROR
 
@@ -162,4 +168,10 @@ def refresh_tokens(
     db.add(used)
     db.commit()
 
-    return _build_token_response(user)
+    token_data = {"sub": user.email, "id": str(user.id)}
+    return Token(
+        access_token=create_access_token(data=token_data),
+        refresh_token=create_refresh_token(data=token_data),
+        token_type="bearer",
+        user=UserResponse.model_validate(user),
+    )

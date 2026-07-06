@@ -17,14 +17,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Run Trivy vulnerability scanner (filesystem)
-        uses: aquasecurity/trivy-action@master
+        uses: aquasecurity/trivy-action@0.29.0
         with:
           scan-type: fs
           scan-ref: backend
           format: sarif
           output: trivy-results.sarif
           severity: CRITICAL,HIGH,MEDIUM
-          exit-code: 0
+          exit-code: 1
       - name: Upload Trivy results to GitHub Security
         uses: github/codeql-action/upload-sarif@v3
         with:
@@ -33,7 +33,7 @@ jobs:
       - name: Build Docker image for scanning
         run: docker build -t neuroguardian-api:scan backend/
       - name: Run Trivy on Docker image
-        uses: aquasecurity/trivy-action@master
+        uses: aquasecurity/trivy-action@0.29.0
         with:
           scan-type: image
           scan-ref: neuroguardian-api:scan
@@ -50,7 +50,7 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
       - run: pip install pip-audit
       - run: pip-audit -r backend/requirements.txt
-        continue-on-error: true
+        continue-on-error: false
 
   codeql-analysis:
     runs-on: ubuntu-latest
@@ -68,3 +68,21 @@ jobs:
         uses: github/codeql-action/autobuild@v3
       - name: Perform CodeQL analysis
         uses: github/codeql-action/analyze@v3
+
+  gitleaks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Run Gitleaks
+        uses: zricethezav/gitleaks-action@v2
+
+  hadolint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Hadolint on Dockerfile
+        uses: hadolint/hadolint-action@v3
+        with:
+          dockerfile: backend/Dockerfile

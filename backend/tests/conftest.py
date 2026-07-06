@@ -3,6 +3,13 @@ from unittest.mock import AsyncMock, patch
 
 os.environ["DATABASE_URL"] = "sqlite:///:memory:"
 
+import sys
+from unittest.mock import MagicMock, patch
+
+sys.modules["prometheus_fastapi_instrumentator"] = MagicMock()
+sys.modules["app.core.metrics"] = MagicMock()
+sys.modules["app.core.tracing"] = MagicMock()
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -51,8 +58,8 @@ def mock_redis():
         yield mock
 
 
-@pytest.fixture(autouse=True)
-def disable_rate_limiting():
+@pytest.fixture
+def disable_rate_limit():
     import app.core.limiter as limiter_module
     limiter_module.limiter.enabled = False
     yield
@@ -68,7 +75,7 @@ def client():
 
 
 @pytest.fixture
-def registered_patient(client):
+def registered_patient(client, disable_rate_limit):
     resp = client.post("/api/v1/auth/register", json={
         "email": "patient@test.com",
         "full_name": "Paciente Test",
@@ -80,7 +87,7 @@ def registered_patient(client):
 
 
 @pytest.fixture
-def registered_caregiver(client):
+def registered_caregiver(client, disable_rate_limit):
     resp = client.post("/api/v1/auth/register", json={
         "email": "caregiver@test.com",
         "full_name": "Cuidador Test",

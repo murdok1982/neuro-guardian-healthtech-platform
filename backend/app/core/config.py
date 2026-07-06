@@ -77,11 +77,12 @@ class Settings(BaseSettings):
                 "Define la variable de entorno DATABASE_URL."
             )
         warnings.warn(
-            "DATABASE_URL no está definida. Usando fallback de desarrollo.",
+            "DATABASE_URL no está definida. Usando fallback sqlite:///:memory: "
+            "SOLO para desarrollo local. NO USAR EN PRODUCCIÓN.",
             UserWarning,
             stacklevel=2,
         )
-        return "postgresql://neuro_user:neuro_password@localhost:5432/neuroguardian"
+        return "sqlite:///:memory:"
 
     @field_validator("SECRET_KEY", mode="before")
     @classmethod

@@ -4,7 +4,7 @@ from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.api.deps import get_current_active_user, verify_patient_access
 from app.core.database import get_db
@@ -133,6 +133,7 @@ def get_pending_invitations(
 
     invitations = (
         db.query(CaregiverInvitation)
+        .options(selectinload(CaregiverInvitation.caregiver))
         .filter(
             CaregiverInvitation.patient_email == current_user.email,
             CaregiverInvitation.status == InvitationStatus.pending,
@@ -141,21 +142,17 @@ def get_pending_invitations(
         .all()
     )
 
-    result: List[InvitationResponse] = []
-    for inv in invitations:
-        caregiver = db.query(User).filter(User.id == inv.caregiver_id).first()
-        result.append(
-            InvitationResponse(
-                id=inv.id,
-                caregiver_id=inv.caregiver_id,
-                status=inv.status,
-                created_at=inv.created_at,
-                expires_at=inv.expires_at,
-                caregiver_full_name=caregiver.full_name if caregiver else None,
-            )
+    return [
+        InvitationResponse(
+            id=inv.id,
+            caregiver_id=inv.caregiver_id,
+            status=inv.status,
+            created_at=inv.created_at,
+            expires_at=inv.expires_at,
+            caregiver_full_name=inv.caregiver.full_name if inv.caregiver else None,
         )
-
-    return result
+        for inv in invitations
+    ]
 
 
 @router.post("/invitations/{invitation_id}/accept")

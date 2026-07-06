@@ -2,7 +2,7 @@ from app.core.database import SessionLocal
 from app.models import Medication, Patient, User
 
 
-def test_patient_summary_includes_medication_context(client):
+def test_patient_summary_includes_medication_context(client, disable_rate_limit):
     patient_resp = client.post(
         "/api/v1/auth/register",
         json={

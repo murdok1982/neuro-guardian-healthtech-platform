@@ -9,6 +9,11 @@ from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
+
+class GeofenceCheckError(Exception):
+    pass
+
+
 _redis_instance: Optional[aioredis.Redis] = None
 _redis_cb = CircuitBreaker(name="redis", failure_threshold=3, recovery_timeout=15.0)
 
@@ -70,10 +75,10 @@ async def check_geofence(
         return float(distance) <= safe_radius_meters
     except (CircuitBreakerOpenError, Exception) as exc:
         logger.error(
-            "Error en check_geofence Redis: tipo=%s",
-            type(exc).__name__,
+            "Error en check_geofence Redis: tipo=%s paciente=%s",
+            type(exc).__name__, patient_id,
         )
-        return True
+        raise GeofenceCheckError(f"Redis no disponible para geocerca: {exc}") from exc
 
 
 async def get_nearby_patients(

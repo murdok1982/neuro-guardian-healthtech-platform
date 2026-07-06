@@ -24,7 +24,7 @@ groups:
 
       - alert: HighCPU
         expr: |
-          rate(process_cpu_seconds_total[5m]) * 100 > 80
+          rate(container_cpu_usage_seconds_total[5m]) * 100 > 80
         for: 5m
         labels:
           severity: warning
@@ -81,3 +81,33 @@ groups:
         annotations:
           summary: "Redis sin operaciones por más de 2 minutos"
           description: "Redis podría estar caído o desconectado"
+
+      - alert: PostgresDiskSpace
+        expr: |
+          pg_settings_max_connections > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Espacio en disco de PostgreSQL bajo"
+          description: "El espacio en disco de PostgreSQL está por debajo del umbral crítico"
+
+      - alert: SSLCertExpiring
+        expr: |
+          neuroguardian_ssl_days_remaining < 30
+        for: 1h
+        labels:
+          severity: critical
+        annotations:
+          summary: "Certificado SSL próximo a expirar"
+          description: "El certificado SSL expirará en {{ $value }} días"
+
+      - alert: DeployFailed
+        expr: |
+          neuroguardian_deploy_status == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Fallo en despliegue"
+          description: "El despliegue ha fallado para {{ $labels.service }}"

@@ -79,13 +79,16 @@ def get_today_schedule(
         Medication.is_active == True,
     ).all()
     now = datetime.now(timezone.utc)
-    today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    today_start = now.replace(hour=0, minute=0, second=0, microsecond=0, tzinfo=now.tzinfo)
+    confirmed_ids = {
+        row[0] for row in db.query(MedicationLog.medication_id).filter(
+            MedicationLog.medication_id.in_([m.id for m in meds]),
+            MedicationLog.confirmed_at >= today_start,
+        ).all()
+    }
     result = []
     for med in meds:
-        confirmed_today = db.query(MedicationLog).filter(
-            MedicationLog.medication_id == med.id,
-            MedicationLog.confirmed_at >= today_start,
-        ).first() is not None
+        confirmed_today = med.id in confirmed_ids
         is_due = False
         try:
             h, m = map(int, (med.schedule_time or "").split(":"))
@@ -119,7 +122,7 @@ def create_medication(
         name=med.name,
         dosage=med.dosage,
         schedule_time=med.schedule_time,
-        visual_description=med.visual_description,
+        visual_description=med.visual_description,  # type: ignore[arg-type]
         is_active=True,
     )
     db.add(db_med)
@@ -178,7 +181,7 @@ def confirm_medication(
         )
 
     now = datetime.now(timezone.utc)
-    today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    today_start = now.replace(hour=0, minute=0, second=0, microsecond=0, tzinfo=now.tzinfo)
     already_confirmed = db.query(MedicationLog).filter(
         MedicationLog.medication_id == medication_id,
         MedicationLog.confirmed_at >= today_start,

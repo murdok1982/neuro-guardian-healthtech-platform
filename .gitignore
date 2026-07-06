@@ -11,9 +11,9 @@ dist/
 downloads/
 eggs/
 .eggs/
-lib/
 lib64/
 parts/
+!frontend_flutter/lib/
 sdist/
 var/
 *.egg-info/
@@ -53,3 +53,11 @@ monitoring/prometheus/data/
 
 # Deploy config (local overrides)
 deploy/*.env
+
+# Logs
+*.log
+
+# Certificates
+certs/
+*.pem
+*.key

@@ -16,6 +16,8 @@ from app.models import Patient
 
 logger = logging.getLogger("neuroguardian.ws")
 
+_last_geofence_alert: dict[str, float] = {}
+
 
 async def websocket_location(websocket: WebSocket, patient_id: str):
     await websocket.accept()
@@ -53,12 +55,11 @@ async def websocket_location(websocket: WebSocket, patient_id: str):
         await websocket.close(code=4001)
         return
 
-    db = SessionLocal()
     caregiver_device_token: str | None = None
     home_lat: float | None = None
     home_lng: float | None = None
     safe_radius: int = 500
-    try:
+    with SessionLocal() as db:
         patient = db.query(Patient).filter(Patient.id == patient_id).first()
         if patient is None:
             await websocket.close(code=4004)
@@ -70,8 +71,6 @@ async def websocket_location(websocket: WebSocket, patient_id: str):
         home_lng = patient.home_lng
         safe_radius = patient.safe_radius_meters or 500
         caregiver_device_token = getattr(patient.caregiver, "device_token", None)
-    finally:
-        db.close()
 
     await websocket.send_text(json.dumps({"status": "auth_ok"}))
     logger.info("WebSocket autenticado correctamente")
@@ -121,11 +120,18 @@ async def websocket_location(websocket: WebSocket, patient_id: str):
                 distance = haversine_meters(home_lat, home_lng, lat, lng)
                 if distance > safe_radius:
                     geo_status = "FUERA"
+                    now_ts = time.time()
+                    last_alert = _last_geofence_alert.get(patient_id, 0.0)
+                    if now_ts - last_alert < 300:
+                        still_outside = " (debounced)"
+                    else:
+                        still_outside = ""
+                        _last_geofence_alert[patient_id] = now_ts
                     logger.warning(
-                        "ALERTA geocerca activada para paciente_id=%s",
-                        patient_id[:8],
+                        "ALERTA geocerca activada para paciente_id=%s%s",
+                        patient_id[:8], still_outside,
                     )
-                    if caregiver_device_token:
+                    if caregiver_device_token and not still_outside:
                         task = asyncio.create_task(
                             notify_geofence_alert(caregiver_device_token, patient_id)
                         )

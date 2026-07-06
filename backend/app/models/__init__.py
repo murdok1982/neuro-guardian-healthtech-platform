@@ -1,8 +1,7 @@
 import enum
-from sqlalchemy import Boolean, Column, Enum, ForeignKey, Integer, String, DateTime, Float
+from sqlalchemy import Boolean, Column, Enum, ForeignKey, Integer, String, DateTime, Float, JSON
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
-from sqlalchemy.dialects.postgresql import JSONB
 import uuid
 
 from app.core.database import Base
@@ -123,7 +122,7 @@ class DomainEventModel(Base):
     aggregate_type = Column(String, nullable=False, index=True)
     aggregate_id = Column(String, nullable=False, index=True)
     event_type = Column(String, nullable=False, index=True)
-    data = Column(JSONB, nullable=False, default=dict)
+    data = Column(JSON, nullable=False, default=dict)
     version = Column(Integer, nullable=False, default=1)
     created_at = Column(DateTime(timezone=True), nullable=False)
 
@@ -135,7 +134,7 @@ class WebhookModel(Base):
     user_id = Column(String, nullable=False, index=True)
     url = Column(String, nullable=False)
     secret = Column(String, nullable=False)
-    events = Column(JSONB, nullable=False, default=list)
+    events = Column(JSON, nullable=False, default=list)
     is_active = Column(Boolean, default=True)
     retry_count = Column(Integer, default=0)
     created_at = Column(DateTime(timezone=True), nullable=False)
@@ -148,7 +147,7 @@ class ApiKeyModel(Base):
     user_id = Column(String, nullable=False, index=True)
     key_hash = Column(String, nullable=False)
     name = Column(String, nullable=False)
-    scopes = Column(JSONB, nullable=False, default=list)
+    scopes = Column(JSON, nullable=False, default=list)
     is_active = Column(Boolean, default=True)
     expires_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False)

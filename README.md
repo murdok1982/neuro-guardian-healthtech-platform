@@ -1,121 +1,133 @@
 <div align="center">
-  <img src="https://img.shields.io/badge/Status-Active-brightgreen?style=for-the-badge" alt="Status Badge"/>
-  <img src="https://img.shields.io/badge/License-Non--Commercial-blue?style=for-the-badge" alt="License"/>
-  <img src="https://img.shields.io/badge/Platform-Flutter_|_FastAPI-blueviolet?style=for-the-badge" alt="Stack"/>
 
-  <h1>🧠 NeuroGuardian AI 🛡️</h1>
-  <p><em>Plataforma inteligente de asistencia cognitiva y médica para personas con Alzheimer y sus cuidadores, basada en Edge AI.</em></p>
+# NeuroGuardian 🧠💙
+
+### Tu ángel de la guarda digital para personas con Alzheimer
+
+*Hecho con amor para abuelos, padres y quienes los cuidan*
+
 </div>
 
-<br>
+---
 
-## 📝 Descripción del Proyecto
+## ¿Qué es esto? 🤔
 
-NeuroGuardian AI diseña un ecosistema que ayuda a mantener la autonomía del paciente reduciendo la carga sobre los familiares y profesionales. Utilizando **Edge AI** para procesamiento sin latencia en el móvil y un backend seguro con **FastAPI** para análisis en tiempo real. 
+Imagina que tu abuelo tiene un **ángel invisible** que siempre lo cuida:
 
-### 🎯 Objetivos Principales
+- 👴 Si se sale del jardín sin querer → te avisa al instante
+- 💊 Si olvida tomar su medicina → te manda un recordatorio
+- 🆘 Si se siente mal → con solo apretar un botón enorme, te llega una alerta
+- 📸 Si no reconoce a alguien → la app le muestra fotos de la familia
 
-- **Fomentar la autonomía:** Otorgar mayor independencia a personas con neurodivergencias.
-- **Reducir la carga de cuidado:** Proveer a los cuidadores sistemas automáticos (anti-wandering, medicación).
-- **Procesamiento de datos seguro:** Mantener datos biométricos sensibles localmente (100% On-Device).
+**Eso es NeuroGuardian.** Una aplicación que cuida de quienes ya no pueden cuidarse solos.
 
 ---
 
-## 🗺️ Mapa Mental del Sistema
+## ¿Cómo funciona? (en sencillo) 🏠
 
-```mermaid
-mindmap
-  root((NeuroGuardian AI))
-    Aplicación Móvil (Flutter)
-      Modo Paciente
-        Recordatorio Visual
-        UI Accesible y Grande
-        Face ID On-Device
-      Modo Cuidador
-        Dashboard en Vivo
-        Alertas de Wandering
-        Configuración de Zonas
-    Backend (FastAPI)
-      Websockets
-      Base de Datos (PostgreSQL)
-      Cache en Memoria (Redis)
-    Seguridad
-      Cumplimiento HIPAA / GDPR
-      Roles de Seguridad con JWT
-      Biometría No Persistente
-```
+Piensa en ello como un **walkie-talkie mágico** entre dos personas:
 
----
+### 👴 Para el paciente (la persona con Alzheimer)
 
-## 🏗️ Arquitectura de Solución Híbrida
+La app es **súper sencilla** a propósito:
 
-La plataforma se despliega como un entorno coordinado entre cliente pesado con inteligencia propia (Edge AI) y Microservicios ligeros.
+| Pantalla | Para qué sirve |
+|----------|---------------|
+| 🏠 **Pantalla principal** | Muestra la hora con letras GIGANTES, saluda, y tiene botones enormes |
+| 💊 **Mis medicinas** | Muestra qué pastillas tomar y a qué hora. ¡Solo toca la pastilla para decir "ya la tomé"! |
+| 🆘 **Emergencia** | Un botón ROJO gigante. Lo aprietas **sin soltar** y automáticamente avisa al familiar |
+| 🖼️ **Mis recuerdos** | Fotos de la familia para ayudar a recordar caras y nombres |
 
-```mermaid
-flowchart TB
-    subgraph Edge[Dispositivo Móvil - Flutter]
-        UI[Patient UI & Caregiver UI]
-        AI[Modelos Edge AI <br/> TFLite/ONNX]
-    end
+**Cosas importantes:**
+- ✅ Los botones son enormes (como del tamaño de tu mano)
+- ✅ Las letras son grandes para que se vean bien
+- ✅ Colores de alto contraste (nada de letras grises sobre fondo gris)
+- ✅ No hay cosas complicadas — una sola acción por pantalla
+- ✅ La pantalla no se puede capturar (privacidad total)
 
-    subgraph Backend[Servidores en la Nube]
-        API[FastAPI Router Auth & Ops]
-        WS[WebSocket Geofencing]
-        DB[(PostgreSQL 15)]
-        Cache[(Redis 7)]
-    end
+### 👩 Para el cuidador (el familiar que vigila)
 
-    UI -- REST/JSON --> API
-    UI -- Realtime Geofencing --> WS
-    AI -.-> UI
-    
-    API <--> DB
-    API <--> Cache
-    WS <--> Cache
-```
+La app te muestra **todo lo que necesitas saber** en una sola pantalla:
 
-1. **Memoria Asistida (Edge AI):** Modelos locales procesan rostro y reconcomiento vocal sin depender de conexión permanente.
-2. **Sistema Anti-Wandering:** WS Server y Redis monitoreando la latitud y longitud.
-3. **Control de Medicación:** Notificaciones asíncronas y confirmaciones visuales.
-4. **Dashboard de Resumen:** Sistema para el cuidador que ayuda a prever problemas tomando como base el histórico del paciente.
+| Qué ves | Para qué sirve |
+|---------|---------------|
+| 📍 **Dónde está** | La ubicación de tu familiar en tiempo real |
+| 🚶 **¿Salió de la zona?** | Si se sale del barrio, te llega una alerta al móvil |
+| 💊 **¿Tomó su medicina?** | Ves si ya confirmó o aún no |
+| 🆘 **¿Pidió ayuda?** | Si aprieta el botón de emergencia, lo sabes al instante |
+| 📊 **Resumen del día** | Cuántas alertas hubo, medicinas tomadas, etc. |
 
 ---
 
-## ⚙️ Configuración y Despliegue
+## ¿Qué tecnología usa? (para los curiosos) 🔧
 
-### Requisitos Previos
-- **Docker & Docker Compose** (para Backend y Base de datos)
-- **Flutter SDK** (para compilar la aplicación móvil y ejecutar el entorno de Dart)
+Sin usar palabras complicadas:
 
-### 1. Iniciar Infraestructura Backend
+| Parte | ¿Qué es? | ¿Para qué sirve? |
+|-------|----------|-----------------|
+| 📱 **App móvil** | Una aplicación en el teléfono | La que usan el paciente y el cuidador |
+| 🖥️ **Servidor** | Una computadora especial | Guarda la información y manda alertas |
+| 🗄️ **Base de datos** | Un archivador digital | Guarda quién es cada persona, sus medicinas, etc. |
+| ⚡ **Redis** | Una libreta de notas rapidísima | Guarda la ubicación por un ratito (5 min) |
+| 🧠 **Inteligencia Artificial** | Un cerebro electrónico | Reconoce rostros y voces (todo en el teléfono, nunca se sube a internet) |
+
+### ¿Y los datos del paciente? 🔒
+
+**Máxima seguridad.** Así de simple:
+
+| Dato | ¿A dónde va? |
+|-----|-------------|
+| 👤 **Nombre del paciente** | Solo al servidor (nunca a nadie más) |
+| 📍 **Ubicación** | Se borra solita a los 5 minutos |
+| 🧠 **Reconocimiento facial** | **NUNCA** sale del teléfono |
+| 💊 **Medicinas** | Solo al servidor |
+| 🆘 **Alertas de emergencia** | Al servidor y al cuidador |
+
+Todo va con **candado digital** (HTTPS/WSS) — nadie puede espiar.
+
+---
+
+## ¿Cómo lo pongo en marcha? 🚀
+
+### Para probarlo en tu computadora:
 
 ```bash
-# Levantar los contenedores de DB y Caché
-docker-compose up --build -d
-```
+# 1. Arrancar el servidor
+docker compose up --build -d
 
-Verifica el funcionamiento de la API visitando los docs generados desde el contenedor: `http://localhost:8000/docs`.
-
-### 2. Ejecutar Cliente Flutter
-
-```bash
+# 2. Abrir la app en el teléfono
 cd frontend_flutter
 flutter pub get
 flutter run
 ```
 
+### Para ponerlo en internet de verdad:
+
+El proyecto ya tiene todo listo para funcionar en **internet real**:
+- ✅ Servidor preparado para usar HTTPS (candado verde 🔒)
+- ✅ Despliegue automático cuando haces cambios
+- ✅ Monitoreo 24/7 (si algo falla, te avisa por correo o Slack)
+- ✅ Escáner de seguridad automático
+
 ---
 
-## 🛡️ Aspectos de Seguridad y Privacidad
+## ¿Quién hizo esto? 👨‍💻
 
-- **Cumplimiento y Anonimato:** Los datos críticos médicos o biométricos de los pacientes no traspasan los límites del teléfono (nunca se envían al servidor).
-- **Protección de Tráfico:** Todas las comunicaciones requerirán el uso de un certificado de TLS vigente (HTTPS / WSS).
-- **Acceso Role-Based (RBAC):** Validaciones por JWT, un paciente no puede visualizar el perfil del cuidador y el dashboard principal protege con Auth.
+**Gustavo Lobato Clara** — Un desarrollador que quería ayudar a las familias que cuidan de personas con Alzheimer.
+
+> *"Mi objetivo es que las familias duerman tranquilas sabiendo que su ser querido está siendo vigilado por un ángel digital."*
 
 ---
 
-## 📄 Licencia
+## Licencia 📄
 
-Este proyecto se distribuye bajo una **Licencia de Código Abierto para Uso No Comercial**. Permite copiar, usar y modificar su contenido de manera orientada a fines no lucrativos. 
+Este proyecto es de **código abierto para uso NO comercial**. 
+Puedes usarlo, modificarlo y compartirlo, pero no para ganar dinero con ello.
 
-Para consultar todos los detalles, restricciones sobre explotación y consideraciones de los derechos de autor de **Gustavo Lobato Clara**, puedes consultar el archivo de [LICENSE](LICENSE).
+Para más detalles, lee el archivo [LICENSE](LICENSE).
+
+---
+
+<div align="center">
+  <sub>Hecho con ❤️ y ☕ para todas las familias que cuidan de quienes más lo necesitan</sub>
+</div>

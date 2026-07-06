@@ -8,19 +8,19 @@ services:
       - discovery.type=single-node
       - bootstrap.memory_lock=true
       - "ES_JAVA_OPTS=-Xms512m -Xmx512m"
-      - xpack.security.enabled=false
+      - xpack.security.enabled=true
+      - xpack.security.authc.api_key.enabled=true
+      - ELASTIC_PASSWORD=${ELASTIC_PASSWORD}
     ulimits:
       memlock:
         soft: -1
         hard: -1
     volumes:
       - elasticsearch_data:/usr/share/elasticsearch/data
-    ports:
-      - "9200:9200"
     networks:
       - monitoring
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9200/_cluster/health"]
+      test: ["CMD", "curl", "-f", "-u", "elastic:${ELASTIC_PASSWORD}", "http://localhost:9200/_cluster/health"]
       interval: 30s
       timeout: 10s
       retries: 5
@@ -28,12 +28,12 @@ services:
   logstash:
     image: logstash:8.11.0
     environment:
-      - ELASTICSEARCH_HOSTS=elasticsearch:9200
+      - ELASTICSEARCH_HOSTS=https://elasticsearch:9200
+      - ELASTIC_USER=elastic
+      - ELASTIC_PASSWORD=${ELASTIC_PASSWORD}
     volumes:
       - ./monitoring/logstash/pipeline/logstash.conf:/usr/share/logstash/pipeline/logstash.conf:ro
-    ports:
-      - "5000:5000"
-      - "5044:5044"
+      - ./monitoring/logstash/certs:/etc/logstash/certs:ro
     depends_on:
       - elasticsearch
     networks:
@@ -44,8 +44,9 @@ services:
     environment:
       - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
       - SERVER_NAME=kibana
-    ports:
-      - "5601:5601"
+      - ELASTICSEARCH_USERNAME=elastic
+      - ELASTICSEARCH_PASSWORD=${ELASTIC_PASSWORD}
+      - XPACK_SECURITY_ENABLED=true
     depends_on:
       - elasticsearch
     networks:
@@ -53,11 +54,11 @@ services:
 
   filebeat:
     image: elastic/filebeat:8.11.0
-    user: root
+    user: 1000:1000
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
       - /var/lib/docker/containers:/var/lib/docker/containers:ro
       - ./monitoring/filebeat.yml:/usr/share/filebeat/filebeat.yml:ro
+      - ./monitoring/logstash/certs:/etc/filebeat/certs:ro
     depends_on:
       - elasticsearch
       - logstash

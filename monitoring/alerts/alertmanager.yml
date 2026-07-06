@@ -1,6 +1,11 @@
 global:
   resolve_timeout: 5m
-  slack_api_url: "${SLACK_WEBHOOK_URL}"
+  slack_api_url: $SLACK_WEBHOOK_URL
+  smtp_smarthost: $SMTP_HOST:$SMTP_PORT
+  smtp_from: $ALERT_EMAIL_FROM
+  smtp_auth_username: $SMTP_USER
+  smtp_auth_password: $SMTP_PASSWORD
+  smtp_require_tls: true
 
 route:
   group_by: ['alertname', 'severity']
@@ -17,6 +22,10 @@ route:
         severity: warning
       receiver: 'warning'
       repeat_interval: 4h
+    - match:
+        alertname: DeployFailed
+      receiver: 'deploy'
+      repeat_interval: 5m
 
 receivers:
   - name: 'default'
@@ -33,12 +42,8 @@ receivers:
         text: '{{ .CommonAnnotations.description }}'
         send_resolved: true
     email_configs:
-      - to: '${ALERT_EMAIL_TO}'
-        from: '${ALERT_EMAIL_FROM}'
-        smarthost: '${SMTP_HOST}:${SMTP_PORT}'
-        auth_username: '${SMTP_USER}'
-        auth_password: '${SMTP_PASSWORD}'
-        require_tls: true
+      - to: $ALERT_EMAIL_TO
+        send_resolved: true
         headers:
           subject: '🚨 [CRITICAL] NeuroGuardian - {{ .GroupLabels.alertname }}'
 
@@ -48,3 +53,15 @@ receivers:
         title: '⚠️ WARNING: {{ .GroupLabels.alertname }}'
         text: '{{ .CommonAnnotations.description }}'
         send_resolved: true
+
+  - name: 'deploy'
+    slack_configs:
+      - channel: '#neuroguardian-deploy'
+        title: '🚀 Deploy: {{ .GroupLabels.alertname }}'
+        text: '{{ .CommonAnnotations.description }}'
+        send_resolved: true
+    email_configs:
+      - to: $ALERT_EMAIL_TO
+        send_resolved: true
+        headers:
+          subject: '🚀 [DEPLOY] NeuroGuardian - {{ .GroupLabels.alertname }}'

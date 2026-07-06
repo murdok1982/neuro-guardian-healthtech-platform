@@ -22,6 +22,7 @@ class WebhookResponse(BaseModel):
     id: str
     url: str
     events: List[str]
+    secret: str
     is_active: bool
     created_at: str
 
@@ -35,15 +36,19 @@ def create_webhook(
     current_user: UserModel = Depends(get_current_active_user),
 ):
     service = WebhookService(db)
-    webhook = service.create_webhook(
-        user_id=str(current_user.id),
-        url=data.url,
-        secret=data.secret,
-        events=data.events,
-    )
+    try:
+        webhook, raw_secret = service.create_webhook(
+            user_id=str(current_user.id),
+            url=data.url,
+            secret=data.secret,
+            events=data.events,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     return WebhookResponse(
         id=webhook.id,
         url=webhook.url,
+        secret=raw_secret,
         events=webhook.events,
         is_active=webhook.is_active,
         created_at=webhook.created_at.isoformat(),
@@ -63,6 +68,7 @@ def list_webhooks(
         WebhookResponse(
             id=w.id,
             url=w.url,
+            secret=w.secret,
             events=w.events,
             is_active=w.is_active,
             created_at=w.created_at.isoformat(),

@@ -20,11 +20,11 @@ services:
       - default
 
   pgadmin:
-    image: dpage/pgadmin4:latest
+    image: dpage/pgadmin4:8.14
     restart: unless-stopped
     environment:
       PGADMIN_DEFAULT_EMAIL: admin@neuroguardian.dev
-      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD:-neuro_dev_2024}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD}
     ports:
       - "5050:80"
     depends_on:

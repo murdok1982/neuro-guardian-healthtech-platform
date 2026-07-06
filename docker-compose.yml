@@ -6,15 +6,13 @@ services:
       context: ./backend
     ports:
       - "8000:8000"
-    volumes:
-      - ./backend/app:/app/app
     environment:
       - DATABASE_URL=postgresql://neuro_user:${POSTGRES_PASSWORD}@db:5432/neuroguardian
       - REDIS_URL=redis://redis:6379/0
       - SECRET_KEY=${SECRET_KEY}
       - ENVIRONMENT=production
       - LOG_LEVEL=INFO
-      - ALLOWED_ORIGINS=http://localhost:3000,http://localhost:8000
+      - ALLOWED_ORIGINS=${ALLOWED_ORIGINS}
       - LOCATION_TTL_SECONDS=300
       - JAEGER_URL=http://jaeger:4318
     depends_on:
@@ -24,6 +22,16 @@ services:
         condition: service_healthy
     stop_grace_period: 30s
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: 3
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
     deploy:
       resources:
         limits:
@@ -60,6 +68,14 @@ except: sys.exit(1)
       - POSTGRES_DB=neuroguardian
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: 3
+    security_opt:
+      - no-new-privileges:true
     deploy:
       resources:
         limits:
@@ -82,6 +98,14 @@ except: sys.exit(1)
     restart: unless-stopped
     volumes:
       - redis_data:/data
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: 3
+    security_opt:
+      - no-new-privileges:true
     deploy:
       resources:
         limits:
@@ -110,10 +134,16 @@ except: sys.exit(1)
       - '--config.file=/etc/prometheus/prometheus.yml'
       - '--storage.tsdb.path=/prometheus'
       - '--storage.tsdb.retention.time=30d'
-      - '--web.console.libraries=/usr/share/prometheus/console_libraries'
-      - '--web.console.templates=/usr/share/prometheus/consoles'
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: 3
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
     networks:
       - monitoring
     deploy:
@@ -125,17 +155,26 @@ except: sys.exit(1)
     image: grafana/grafana:10.4.1
     restart: unless-stopped
     environment:
-      - GF_SECURITY_ADMIN_USER=${GRAFANA_ADMIN_USER:-admin}
-      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:-admin}
+      - GF_SECURITY_ADMIN_USER=${GRAFANA_ADMIN_USER}
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD}
       - GF_INSTALL_PLUGINS=grafana-piechart-panel
+      - GF_AUTH_ANONYMOUS_ENABLED=false
     volumes:
       - ./monitoring/grafana/datasources:/etc/grafana/provisioning/datasources:ro
       - ./monitoring/grafana/dashboards:/etc/grafana/provisioning/dashboards:ro
       - grafana_data:/var/lib/grafana
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     depends_on:
       - prometheus
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: 3
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
     networks:
       - monitoring
     deploy:
@@ -151,9 +190,16 @@ except: sys.exit(1)
       - COLLECTOR_ZIPKIN_HOST_PORT=:9411
       - METRICS_STORAGE_TYPE=prometheus
     ports:
-      - "4318:4318"
-      - "16686:16686"
-      - "9411:9411"
+      - "127.0.0.1:4318:4318"
+      - "127.0.0.1:16686:16686"
+      - "127.0.0.1:9411:9411"
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: 3
+    security_opt:
+      - no-new-privileges:true
     networks:
       - monitoring
     deploy:
@@ -170,7 +216,14 @@ except: sys.exit(1)
       - '--config.file=/etc/alertmanager/alertmanager.yml'
       - '--storage.path=/alertmanager'
     ports:
-      - "9093:9093"
+      - "127.0.0.1:9093:9093"
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: 3
+    security_opt:
+      - no-new-privileges:true
     networks:
       - monitoring
     deploy:
@@ -191,7 +244,14 @@ except: sys.exit(1)
       - '--path.sysfs=/host/sys'
       - '--collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)'
     ports:
-      - "9100:9100"
+      - "127.0.0.1:9100:9100"
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: 3
+    security_opt:
+      - no-new-privileges:true
     networks:
       - monitoring
     deploy:
@@ -201,9 +261,13 @@ except: sys.exit(1)
 
 volumes:
   postgres_data:
+    driver: local
   redis_data:
+    driver: local
   prometheus_data:
+    driver: local
   grafana_data:
+    driver: local
 
 networks:
   frontend:
@@ -214,4 +278,4 @@ networks:
     internal: true
   monitoring:
     driver: bridge
-    internal: false
+    internal: true

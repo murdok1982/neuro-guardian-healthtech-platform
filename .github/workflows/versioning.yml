@@ -16,7 +16,7 @@ jobs:
 
       - name: Bump version and push tag
         id: tag_version
-        uses: anothrNick/github-tag-action@v1
+        uses: anothrNick/github-tag-action@v1.71.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           WITH_V: true
@@ -47,5 +47,5 @@ jobs:
           git config user.name "github-actions"
           git config user.email "github-actions@github.com"
           git add .version
-          git commit -m "chore(version): bump to ${{ steps.tag_version.outputs.new_tag }}"
+          git commit -m "chore(version): bump to ${{ steps.tag_version.outputs.new_tag }} [skip ci]"
           git push

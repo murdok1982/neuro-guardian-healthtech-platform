@@ -3,7 +3,7 @@ from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field as PydanticField
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.api.deps import require_caregiver, verify_patient_access
 from app.core.config import settings
@@ -37,7 +37,9 @@ def get_dashboard(
     if not caregiver:
         raise HTTPException(status_code=404, detail="Cuidador no encontrado")
 
-    patients = db.query(Patient).filter(Patient.caregiver_id == caregiver_id).all()
+    patients = db.query(Patient).options(
+        selectinload(Patient.user),
+    ).filter(Patient.caregiver_id == caregiver_id).all()
     active_alerts = sum(1 for p in patients if p.last_known_status != "OK")
 
     return CaregiverDashboardResponse(
@@ -53,7 +55,9 @@ def get_caregiver_activity(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_caregiver),
 ) -> List[ActivityEventResponse]:
-    patients = db.query(Patient).filter(Patient.caregiver_id == current_user.id).all()
+    patients = db.query(Patient).options(
+        selectinload(Patient.user),
+    ).filter(Patient.caregiver_id == current_user.id).all()
     patient_ids = [p.id for p in patients]
 
     if not patient_ids:

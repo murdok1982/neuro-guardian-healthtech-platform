@@ -8,7 +8,7 @@ class MedicationBase(BaseModel):
     name: str
     dosage: str
     schedule_time: str
-    medication_appearance: Optional[str] = None
+    visual_description: Optional[str] = None
 
     @field_validator("name")
     @classmethod
